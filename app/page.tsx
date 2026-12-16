@@ -1066,19 +1066,21 @@ export default function Home() {
       )}
 
       {/* ---------- Watches (the core) ---------- */}
-      <section className="panel watches-panel">
-        <div className="section-head">
-          <h2>Your traps</h2>
-          <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {watches.length > 0 && (
-              <span className="section-count">
-                {activeWatchCount} active
-              </span>
-            )}
-            <button type="button" className="new-watch-btn" onClick={openNewWatch}>
-              + Set a trap
-            </button>
-          </span>
+      <section>
+        <div className="results-head" style={{ marginTop: 18 }}>
+          <div className="rh-main">
+            <p>
+              Your <strong>traps</strong>
+            </p>
+            <span className="rh-sub">
+              {watches.length > 0
+                ? `${activeWatchCount} active · swept every few minutes`
+                : "Set one and close the app"}
+            </span>
+          </div>
+          <button type="button" className="book-button" onClick={openNewWatch}>
+            + Set a trap
+          </button>
         </div>
         {watchesLoaded && watches.length > 0 && push.state !== "subscribed" && push.state !== "checking" && (
           <div className="watch-warn">
@@ -1090,83 +1092,35 @@ export default function Home() {
           <div className="alerts-body" style={{ marginTop: 2 }}>
             Set the trap, then close the app. We sweep every few minutes and
             buzz your phone the second a GoWild seat opens. Tap{" "}
-            <b>+ Set a trap</b>, or search a route below and tap <b>Trap it</b>{" "}
-            on a flight or calendar day.
+            <b>+ Set a trap</b>, or search a route below and tap the bell on
+            any flight card.
           </div>
         )}
-        {watches.map((w) => {
-          const st = watchStatus[w.id];
-          const rules: string[] = [];
-          if (w.nonstopOnly) rules.push("Nonstop only");
-          if (w.departAfter != null) {
-            const chip = DEPART_CHIPS.find((c) => c.minutes === w.departAfter);
-            rules.push(chip ? chip.label : `After ${Math.floor(w.departAfter / 60)}:${String(w.departAfter % 60).padStart(2, "0")}`);
-          }
-          return (
-            <div className="watch-item" key={w.id}>
-              <div
-                className="w-main"
-                role="button"
-                tabIndex={0}
-                onClick={() => openWatchRoute(w)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") openWatchRoute(w);
-                }}
-              >
-                <div className="w-route">
-                  {w.origin} → {w.destination}
-                </div>
-                <div className="w-sub">
-                  {prettyDate(w.date)} · {AIRPORTS[w.destination] ?? ""}
-                </div>
-                {rules.length > 0 && <div className="w-rules">{rules.join(" · ")}</div>}
-                <div className={`w-status ${st?.kind ?? "checking"}`}>
-                  {!st || st.kind === "checking"
-                    ? "Armed · checking now…"
-                    : st.kind === "hit"
-                      ? `HIT: ${money(st.price)}${st.seats ? ` — ${seatsInfo(st.seats)?.text ?? st.seats}` : ""}`
-                      : st.kind === "watching"
-                        ? st.unverified
-                          ? `Armed · checked ${clockTime(st.checkedAt)} · no live prices right now`
-                          : `Armed · checked ${clockTime(st.checkedAt)} · nothing yet`
-                        : st.kind === "error"
-                          ? `Armed · couldn't check just now`
-                          : "Date passed"}
-                </div>
-                {st?.kind === "hit" && (
-                  <a
-                    className="alert-btn watch-book"
-                    href={bookingUrl(w.origin, w.destination, w.date)}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    Book on Frontier
-                  </a>
-                )}
-              </div>
-              <span className="w-price">≤ {moneyWhole(w.maxPrice)}</span>
-              <button
-                type="button"
-                className="watch-del"
-                onClick={() => void deleteWatchById(w.id)}
-                aria-label={`Delete watch ${w.origin} to ${w.destination}`}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })}
+        {watches.length > 0 && (
+          <div className="flight-card-list">
+            {watches.map((w) => (
+              <WatchCard
+                key={w.id}
+                watch={w}
+                status={watchStatus[w.id]}
+                onOpen={() => openWatchRoute(w)}
+                onDelete={() => void deleteWatchById(w.id)}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       {/* ---------- Search ---------- */}
       <section className="panel">
         <div className="route-fields">
           <button type="button" className="airport-btn" onClick={() => setPicker("origin")}>
+            <span className="ab-label">From</span>
             <span className="ab-code">{origin}</span>
             <span className="ab-city">{AIRPORTS[origin] ?? origin}</span>
           </button>
           <button type="button" className="airport-btn" onClick={() => setPicker("dest")}>
+            <span className="ab-label">To</span>
             <span className="ab-code">{destination ?? "Any"}</span>
             <span className="ab-city">
               {destination ? (AIRPORTS[destination] ?? destination) : "Anywhere — every destination"}
@@ -1307,20 +1261,24 @@ export default function Home() {
             </div>
           )}
           {((scanLoading && !scan) || (scan?.refreshing && boardEntries.length === 0)) && (
-            <>
+            <div className="flight-card-list" style={{ marginTop: 24 }}>
               {[0, 1].map((i) => (
-                <div className="skeleton" key={i} aria-hidden="true">
+                <div className="flight-card flight-card-skeleton" key={i} aria-hidden="true">
                   <div className="sk-row">
-                    <div className="sk" style={{ width: "38%", height: 26 }} />
-                    <div className="sk" style={{ width: "30%", height: 34 }} />
+                    <div className="sk" style={{ width: "38%", height: 14 }} />
+                    <div className="sk" style={{ width: "26%", height: 30 }} />
                   </div>
-                  <div className="sk sk-line" style={{ width: "62%", marginTop: 14 }} />
+                  <div className="flight-route">
+                    <div className="sk" style={{ width: 64, height: 26 }} />
+                    <div className="sk sk-line" style={{ flex: 1 }} />
+                    <div className="sk" style={{ width: 64, height: 26 }} />
+                  </div>
                 </div>
               ))}
-            </>
+            </div>
           )}
           {boardEntries.length > 0 && (
-            <section className="panel flush">
+            <div className="flight-card-list" style={{ marginTop: 24 }}>
               {boardEntries.map((e) => (
                 <DestCard
                   key={e.destination}
@@ -1347,10 +1305,10 @@ export default function Home() {
                   onAlert={(dst, d, gw) => openAlert(origin, dst, d, gw)}
                 />
               ))}
-            </section>
+            </div>
           )}
           {scan && boardEntries.length === 0 && scan.source !== "error" && !scan.refreshing && (
-            <div className="empty">
+            <div className="filtered-empty">
               <span className="big">Nothing in the trap</span>
               No fares fit those filters. Loosen the price cap or shift a
               day — the cheap seats usually land the day before departure.
@@ -1399,14 +1357,20 @@ export default function Home() {
             </div>
           )}
           {routeLoading && !routeData && (
-            <div className="skeleton" aria-hidden="true">
-              <div className="sk" style={{ width: "70%", height: 24 }} />
-              <div className="sk sk-line" style={{ width: "45%", marginTop: 12 }} />
-              <div className="sk sk-line" style={{ width: "55%", marginTop: 10 }} />
+            <div className="flight-card flight-card-skeleton" aria-hidden="true">
+              <div className="sk-row">
+                <div className="sk" style={{ width: "38%", height: 14 }} />
+                <div className="sk" style={{ width: "26%", height: 30 }} />
+              </div>
+              <div className="flight-route">
+                <div className="sk" style={{ width: 64, height: 26 }} />
+                <div className="sk sk-line" style={{ flex: 1 }} />
+                <div className="sk" style={{ width: 64, height: 26 }} />
+              </div>
             </div>
           )}
           {routeData && routeData.source !== "error" && routeFlights.length === 0 && !routeLoading && (
-            <div className="empty">
+            <div className="filtered-empty">
               <span className="big">Trap&apos;s empty — for now</span>
               Nothing on this route and day fits those filters. Tap a greener
               day on the calendar, or set an alert and we&apos;ll buzz you the
@@ -1677,7 +1641,148 @@ function WatchSheet({
   );
 }
 
-/* ---------------- Destination row (board mode) ---------------- */
+/* ---------------- Watch card (reference alert-card anatomy) ---------------- */
+
+function WatchCard({
+  watch: w,
+  status: st,
+  onOpen,
+  onDelete,
+}: {
+  watch: Watch;
+  status: WatchStatus | undefined;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  const isHit = st?.kind === "hit";
+  const dateTag = new Date(`${w.date}T12:00:00`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+  const chip: { cls: string; label: string } =
+    st?.kind === "hit"
+      ? { cls: "status-chip-good", label: "Matched" }
+      : st?.kind === "watching"
+        ? st.unverified
+          ? { cls: "status-chip-warn", label: "Unverified" }
+          : { cls: "", label: "Watching" }
+        : st?.kind === "error"
+          ? { cls: "status-chip-bad", label: "Check failed" }
+          : st?.kind === "past"
+            ? { cls: "", label: "Passed" }
+            : { cls: "", label: "Checking" };
+
+  const statusLine =
+    !st || st.kind === "checking"
+      ? "Armed · checking now…"
+      : st.kind === "hit"
+        ? `Hit at ${clockTime(st.checkedAt)} — book it before it blinks`
+        : st.kind === "watching"
+          ? st.unverified
+            ? `Armed · checked ${clockTime(st.checkedAt)} · no live prices right now`
+            : `Armed · checked ${clockTime(st.checkedAt)} · nothing yet`
+          : st.kind === "error"
+            ? "Armed · couldn't check just now"
+            : "Date passed";
+
+  const departLabel =
+    w.departAfter != null
+      ? (DEPART_CHIPS.find((c) => c.minutes === w.departAfter)?.label ??
+        `After ${Math.floor(w.departAfter / 60)}:${String(w.departAfter % 60).padStart(2, "0")}`)
+      : null;
+
+  const hitSeats = isHit ? seatsInfo(st.seats) : null;
+
+  return (
+    <article className={`alert-card${isHit ? " alert-card-hot" : ""}`}>
+      <div className="alert-card-head">
+        <div className="alert-card-id">
+          <span className="alert-date-tag">{dateTag}</span>
+          <span className={`status-chip ${chip.cls}`}>{chip.label}</span>
+        </div>
+        <div className="alert-headline-fare">
+          {isHit ? (
+            <>
+              <strong className="fare-price-gowild">{price(st.price)}</strong>
+              <span>GoWild</span>
+            </>
+          ) : (
+            <>
+              <strong>≤ {moneyWhole(w.maxPrice)}</strong>
+              <span>Trap cap</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="alert-meta-row">
+        <span className="alert-meta-chips">
+          <span className="alert-chip">{w.nonstopOnly ? "Nonstop only" : "Any stops"}</span>
+          {departLabel && <span className="alert-chip">{departLabel}</span>}
+        </span>
+        {hitSeats && <span className="alert-chip alert-chip-seats">{hitSeats.text}</span>}
+      </div>
+
+      <div
+        className="alert-route flight-route"
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onOpen();
+        }}
+        aria-label={`See flights for ${w.origin} to ${w.destination} on ${prettyDate(w.date)}`}
+      >
+        <div className="flight-endpoint">
+          <strong>{w.origin}</strong>
+          <span>{AIRPORTS[w.origin] ?? ""}</span>
+        </div>
+        <div className="flight-path" aria-hidden="true">
+          <span className="flight-path-track">
+            <span className="flight-path-plane">
+              <PlaneIcon size={17} />
+            </span>
+          </span>
+          <div className="flight-path-label">
+            <span className="flight-path-nonstop">{prettyDate(w.date)}</span>
+          </div>
+        </div>
+        <div className="flight-endpoint flight-endpoint-arr">
+          <strong>{w.destination}</strong>
+          <span>{AIRPORTS[w.destination] ?? ""}</span>
+        </div>
+      </div>
+
+      <div className="alert-statbar">
+        <div className="alert-stats">
+          <span className="flight-stat">{statusLine}</span>
+        </div>
+        <div className="alert-actions">
+          {isHit && (
+            <a
+              className="book-button"
+              href={bookingUrl(w.origin, w.destination, w.date)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Book
+            </a>
+          )}
+          <button
+            type="button"
+            className="alert-card-delete"
+            onClick={onDelete}
+            aria-label={`Delete trap ${w.origin} to ${w.destination}`}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/* ---------------- Destination card (board mode) ---------------- */
 
 function DestCard({
   entry: e,
@@ -1703,63 +1808,66 @@ function DestCard({
   onAlert: (destination: string, date: string, currentGoWild: number | null) => void;
 }) {
   const seats = seatsInfo(e.bestGoWildSeats);
+  const gwSeats = seatCount(e.bestGoWildSeats);
   return (
-    <>
-      <button type="button" className="dest-row" onClick={onToggle} aria-expanded={open}>
-        <span className="dest-top">
-          <span className="dest-name">
-            <span className="dest-code">
-              {origin} → {e.destination}
-            </span>
-            <span className="dest-city" style={{ display: "block" }}>
-              {e.city}
-            </span>
+    <article className={`dest-card${open ? " open" : ""}`}>
+      <button type="button" className="dest-card-main" onClick={onToggle} aria-expanded={open}>
+        <span className="dest-card-top">
+          <span>
+            {origin} → {e.destination}
           </span>
-          <span className="price-block">
-            {e.bestGoWild != null ? (
-              <span className="gw-price">{money(e.bestGoWild)}</span>
-            ) : (
-              <span className="gw-none">No GoWild</span>
-            )}
-            {e.bestGoWild != null &&
-              (seatCount(e.bestGoWildSeats) != null ? (
-                <span
-                  className={`gw-seats${(seatCount(e.bestGoWildSeats) ?? 99) <= 3 ? " low" : ""}`}
-                >
-                  Seats: {seatCount(e.bestGoWildSeats)}
-                </span>
-              ) : seats ? (
-                <span className="gw-seats">{seats.text}</span>
-              ) : null)}
-            <span className="cash-line" style={{ display: "block" }}>
-              Cash <b>{money(e.bestCash)}</b>
+          <span>{longDate(date)}</span>
+        </span>
+        <span className="dest-card-code">{e.destination}</span>
+        <span className="dest-card-city">{e.city}</span>
+        <span className="dest-card-fare">
+          {e.bestGoWild != null ? (
+            <span className="flight-headline-fare">
+              <strong className="fare-price-gowild">{price(e.bestGoWild)}</strong>
+              <span className="fare-price-gowild">GoWild</span>
+              {(gwSeats != null || seats) && (
+                <small>{gwSeats != null ? `Seats: ${gwSeats}` : seats!.text}</small>
+              )}
             </span>
+          ) : e.bestCash != null ? (
+            <span className="flight-headline-fare">
+              <strong className="fare-price-standard">{price(e.bestCash)}</strong>
+              <span className="fare-price-standard">Standard</span>
+              <small>No GoWild seats</small>
+            </span>
+          ) : (
+            <span className="gw-none">No fares yet</span>
+          )}
+          <span
+            className="details-chevron"
+            style={open ? { transform: "rotate(180deg)" } : undefined}
+            aria-hidden="true"
+          >
+            <ChevronIcon />
           </span>
         </span>
-        <span className="dest-meta">
-          <span>{e.nonstopCount > 0 ? `${e.nonstopCount} nonstop` : "Connecting only"}</span>
-          <span className="dot-sep">·</span>
+        <span className="dest-card-meta">
+          <span className={e.nonstopCount > 0 ? "res-good" : ""}>
+            {e.nonstopCount > 0 ? `${e.nonstopCount} nonstop` : "Connecting only"}
+          </span>
           <span>
             {e.flightCount} flight{e.flightCount === 1 ? "" : "s"}
           </span>
-          {e.bestGoWildDepartTime && (
-            <>
-              <span className="dot-sep">·</span>
-              <span>GoWild departs {e.bestGoWildDepartTime}</span>
-            </>
+          {e.bestGoWildDepartTime && <span>GoWild departs {e.bestGoWildDepartTime}</span>}
+          {e.bestGoWild != null && e.bestCash != null && (
+            <span>Cash {money(e.bestCash)}</span>
           )}
-          <span className="chev" style={{ marginLeft: "auto" }}>
-            {open ? "Hide" : "Flights"}
-          </span>
         </span>
       </button>
 
       {open && (
-        <div className="dest-expand">
-          <div className="results-head" style={{ marginTop: 10 }}>
-            <h2 style={{ fontSize: 15 }}>{prettyDate(date)}</h2>
-            <button type="button" className="alert-btn" onClick={() => onAlert(e.destination, date, e.bestGoWild)}>
-              <BellIcon size={15} /> Trap it
+        <div className="dest-expand-2">
+          <div className="dest-expand-head">
+            <span className="rh-sub">
+              {prettyDate(date)} · {origin} → {e.destination}
+            </span>
+            <button type="button" className="alert-btn small" onClick={() => onAlert(e.destination, date, e.bestGoWild)}>
+              <BellIcon size={14} /> Trap it
             </button>
           </div>
           {routeLoading && (
@@ -1794,7 +1902,7 @@ function DestCard({
           )}
         </div>
       )}
-    </>
+    </article>
   );
 }
 

@@ -755,7 +755,17 @@ button { font: inherit; color: inherit; }
   text-align: left;
   cursor: pointer;
 }
-.airport-btn .ab-code { display: block; font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.airport-btn .ab-label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.airport-btn .ab-code { display: block; font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .airport-btn .ab-city {
   display: block; font-size: 12px; color: var(--muted); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -885,18 +895,19 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   flex: 0 0 auto;
   min-height: 38px;
   padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(var(--overlay-rgb), 0.05);
   color: var(--muted);
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 0.16s, background 0.16s, color 0.16s;
 }
-.fchip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.fchip:active { background: var(--surface-2); }
-.fchip.active:active { background: var(--accent-soft); }
+.fchip.active { background: var(--accent); border-color: var(--accent); color: var(--surface-2); }
+.fchip:active { background: rgba(var(--overlay-rgb), 0.09); }
+.fchip.active:active { background: var(--accent); }
 .filter-group-lbl {
   font-size: 11px; font-weight: 600; color: var(--muted);
   margin: 14px 0 6px;
@@ -964,7 +975,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   font: inherit;
 }
 .cal-day .cd-num { font-size: 14px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.cal-day .cd-price { font-size: 11.5px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.cal-day .cd-price { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .cal-day .cd-none { font-size: 11px; color: var(--faint); }
 .cal-day.blank { background: none; cursor: default; }
 .cal-day.past { opacity: 0.35; cursor: default; }
@@ -1436,6 +1447,225 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   font-size: 10px;
   overflow-wrap: anywhere;
 }
+
+/* =====================================================================
+   Alert card — the reference watch/trap card anatomy:
+   head (date tag + status chip left, headline fare right) → meta chips
+   → route (codes big, cities under) → statbar (status line + actions).
+   ===================================================================== */
+
+.alert-card {
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, rgba(var(--overlay-rgb), 0.035), transparent 48%), var(--surface);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.alert-card-hot {
+  border-color: rgba(21, 127, 72, 0.45);
+  box-shadow: 0 18px 54px rgba(var(--shadow-rgb), 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  .alert-card-hot { border-color: rgba(77, 210, 138, 0.45); }
+}
+.alert-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+.alert-card-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.alert-date-tag {
+  border: 1px solid rgba(232, 77, 16, 0.4);
+  background: rgba(232, 77, 16, 0.1);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 800;
+}
+.alert-headline-fare { text-align: right; justify-items: end; gap: 4px; display: grid; }
+.alert-headline-fare strong {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.alert-headline-fare strong.fare-price-gowild { color: var(--gw); }
+.alert-headline-fare span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 10px;
+  font-weight: 900;
+}
+.alert-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 12px;
+}
+.alert-meta-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.alert-chip {
+  border: 1px solid var(--line-bright);
+  background: rgba(var(--overlay-rgb), 0.03);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.alert-chip-seats {
+  border-color: rgba(232, 77, 16, 0.4);
+  background: rgba(232, 77, 16, 0.1);
+  color: var(--accent);
+}
+.alert-route { padding-top: 4px; cursor: pointer; }
+.alert-route .flight-endpoint strong { font-size: clamp(20px, 4.5vw, 24px); }
+.alert-route .flight-endpoint span { letter-spacing: 0.04em; text-transform: none; font-family: var(--font-ui); font-weight: 600; font-size: 11px; }
+.alert-statbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  border-top: 1px solid rgba(var(--overlay-rgb), 0.07);
+  margin: auto 16px 0;
+  padding: 12px 0 14px;
+}
+.alert-stats { display: flex; align-items: center; gap: 9px 14px; min-width: 0; }
+.alert-stats .flight-stat { white-space: normal; line-height: 1.35; }
+.alert-actions { display: flex; align-items: stretch; gap: 8px; }
+.alert-card-delete {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 4px;
+  min-height: 44px;
+}
+.alert-card-delete:active { color: var(--red); }
+@media (max-width: 560px) {
+  .alert-statbar { grid-template-columns: minmax(0, 1fr); }
+  .alert-actions .book-button { flex: 1; }
+}
+
+/* =====================================================================
+   Everywhere destination card — the board tile: mono top line, huge
+   destination code, fare block, mono meta line; expands in place.
+   ===================================================================== */
+
+.dest-card {
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, rgba(var(--overlay-rgb), 0.035), transparent 48%), var(--surface);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+.dest-card.open {
+  border-color: rgba(232, 77, 16, 0.4);
+  box-shadow: 0 18px 54px rgba(var(--shadow-rgb), 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  .dest-card.open { border-color: rgba(255, 91, 31, 0.4); }
+}
+.dest-card-main {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 18px;
+  background: none;
+  border: none;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.dest-card-top {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dest-card-code {
+  font-size: clamp(34px, 9vw, 44px);
+  font-weight: 850;
+  line-height: 0.95;
+  letter-spacing: 0;
+  margin-top: 8px;
+}
+.dest-card-city { color: var(--muted); font-size: 13.5px; }
+.dest-card-fare {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.dest-card-fare .flight-headline-fare { justify-items: start; text-align: left; }
+.dest-card-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.dest-card-meta .res-good { color: var(--gw); }
+.dest-expand-2 {
+  border-top: 1px solid rgba(var(--overlay-rgb), 0.07);
+  background: rgba(var(--overlay-rgb), 0.02);
+  padding: 12px;
+}
+.dest-expand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.dest-expand-head .rh-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Empty state in the reference card shell */
+.filtered-empty {
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, rgba(var(--overlay-rgb), 0.035), transparent 48%), var(--surface);
+  border-radius: 8px;
+  padding: 28px 22px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.55;
+  margin-top: 24px;
+}
+.filtered-empty .big { font-size: 17px; font-weight: 700; color: var(--text); display: block; margin-bottom: 4px; }
+
+/* Flight-card-shaped skeleton */
+.flight-card-skeleton { pointer-events: none; padding: 16px 20px 18px; }
+.flight-card-skeleton .flight-route { padding: 18px 0 0; }
 
 @media (max-width: 560px) {
   .flight-card-head, .flight-route { padding-inline: 14px; }
