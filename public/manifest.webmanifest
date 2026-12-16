@@ -1,5 +1,5 @@
 {
-  "background_color": "#F7F7F4",
+  "background_color": "#F4EFE5",
   "description": "Personal Frontier GoWild fare board with push alerts",
   "display": "standalone",
   "icons": [
@@ -34,5 +34,5 @@
   "scope": "/",
   "short_name": "GoWild",
   "start_url": "/",
-  "theme_color": "#00674F"
+  "theme_color": "#F4EFE5"
 }
