@@ -19,15 +19,17 @@ architecture, the DataDome pacing rules, and the known limits.
   phone via `/api/notify`.
 - **Search**: origin + destination pickers (full Frontier airport list,
   DFW home), swap, filters (nonstop, max price, departure time), sort.
-- **Month calendar**: cheapest GoWild per day for a route, shaded by
-  price; tap a day for its flights.
+- **Month calendar**: a first-class Calendar tab beside One-way —
+  cheapest GoWild per day for a route, shaded by price; tap a day for
+  its flights.
 - **Fare board**: "Anywhere" mode scans destinations from one origin,
-  each destination an everywhere-style card that expands in place.
+  each destination a price-dominant tile that expands in place.
 - **Flight cards**: every flight renders in the reference card anatomy —
-  headline fare by class, big-time route row, mono stat bar with
-  Details / bell / Book actions, and expandable fare + segment
-  breakdowns. The UI/UX is a screen-by-screen clone of flygowild.com's
-  public design system (see `CLAUDE.md`).
+  full-date line, headline fare by class with green seat count, one
+  depart/arrive sentence, mono stat bar with Details / bell / Book
+  (text link) actions, and expandable fare + segment breakdowns. The
+  UI is dark-first, matched to flygowild.com's *rendered* public design
+  system (see `CLAUDE.md` for the two-pass history).
 - **Instant-first loading**: scan/calendar answer immediately from banked
   fare data and refresh in the background, with honest source labels
   (`live` / `stale` / `seed` / `error`). Nothing stale is shown as live.

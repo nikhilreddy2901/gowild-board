@@ -75,58 +75,71 @@ on previews — expected, not a bug.
 
 ## UI
 
-The UI/UX is a clone of flygowild.com's design system (see "DONE:
-exact FlyGoWild UI/UX clone" below): Inter + Barlow Condensed type,
-sticky blurred header, flight cards / alert cards / everywhere cards
-in the reference anatomy, fare-class colours (GoWild green / Discount
-Den blue / Standard orange-red), hot-orange CTA, paper background, mono
+The UI/UX mirrors flygowild.com's RENDERED public design system (see
+"DONE: FlyGoWild visual parity" below): **dark-first** — near-black
+background (#0A0A0A), cream text, thin dark cards — Inter + Barlow
+Condensed display type, sticky blurred header, sentence-led flight
+cards / compact alert cards / price-dominant destination tiles,
+fare-class colours (GoWild green / Discount Den blue / Standard
+orange-red), solid orange rectangular CTAs with black text, mono
 micro-labels, hunt-voice copy ("Your traps", "+ Set a trap"). Palette
-tokens are in `app/globals.css` for light and dark. Keep the owner's
-rules visible in defaults: nonstop, depart after 8:30 AM, $50 default
-watch cap.
+tokens are in `app/globals.css` (dark is the default and only scheme).
+Keep the owner's rules visible in defaults: nonstop, depart after
+8:30 AM, $50 default watch cap.
 
-## DONE: exact FlyGoWild UI/UX clone (Dec 16, 2026)
+## DONE: FlyGoWild visual parity (Dec 16, 2026 — two passes)
 
-Status: **complete** — layout and UX were rebuilt screen by screen
-against flygowild.com's public pages and its compiled CSS (the logged-in
-app itself is account-gated; its components are fully specified by the
-public CSS and the sample cards on the marketing pages). What was
-matched:
+**Pass 1 (CSS-based clone) FAILED visual parity.** It rebuilt the
+layout screen by screen against flygowild.com's public pages and its
+compiled CSS — and shipped their LIGHT "paper" scheme (warm paper
+background, pine/orange light tokens) because that is what the
+compiled CSS described. A live browser side-by-side on Dec 16
+(~1:53 PM CT) proved the rendered public face is a different system:
+near-black background, cream text, huge condensed uppercase headlines,
+orange CTAs with black text. CSS archaeology was not ground truth;
+rendered pages are. Do not repeat that mistake — verify visual work
+against the rendered site, not its stylesheets.
 
-- **Type system**: Inter (UI + the price/time display face) and Barlow
-  Condensed (wordmark), via `next/font` in `app/layout.tsx`; system
-  mono stack — the same three roles as the reference.
-- **Shell**: sticky blurred header with hairline + gradient accent
-  rule, wordmark left, live-source status and a bordered icon button
-  right; open sections on the paper (no boxed panels — cards carry the
-  borders).
-- **Flight card, class for class**: head (option tag pill + mono date
-  left, headline fare right — 30px price coloured by fare class, mono
-  class label, "Seats: N" small), route row (big times, path track with
-  end dots and plane, mono stops label), statbar (mono stats: duration,
-  stops with status dot, arrival date; actions: Details chevron,
-  bell, accent Book), expandable details with the fare breakdown
-  (GoWild / Discount Den / Standard cells) and segment breakdown.
-- **Traps are their alert-cards**: date tag + status chip
-  (Matched / Watching / Unverified / Check failed), headline fare (hit
-  price in GoWild green, otherwise the trap cap), rule chips, big-code
-  route row, statbar with status line + Book/Delete.
-- **Board destinations are their everywhere-cards**: mono top line,
-  huge destination code, headline fare block, mono meta line, in-place
-  expansion.
-- **Controls**: sort and filter chips use their pill treatment (accent
-  fill when active); results heads are a statement line with a mono
-  sub-line; loading skeletons take the flight-card shape; empty states
-  use their filtered-empty card shell.
+**Pass 2 (visual parity fix) matched the rendered public system:**
 
-Known gaps vs the reference, all data-bound (not design-bound): our
-Frontier feed has GoWild seat counts only, so Discount Den / Standard
-detail cells show no per-class seat count ("At this price: N" on the
-reference); per-leg segment rows are impossible — Frontier gives us one
-itinerary record per flight, so the segment breakdown shows a single
-row with the combined flight numbers; their search/calendar internals
-sit behind an account, so those flows mirror the public structure and
-the shared component language rather than a pixel trace.
+- **Dark-first theme**: the dark token set is now the `:root` default
+  (bg #0A0A0A, cream #F2EEE3 text, surface #101010, subtle #232323
+  borders, accent #FF5A1F with black on-accent text, GoWild green
+  #4DD28A). No light scheme ships. Manifest + theme-color + app icons
+  regenerated to match.
+- **Display type**: section heads (traps, results statements, sheet
+  and calendar titles) are Barlow Condensed, uppercase, large; the
+  wordmark is stacked condensed ("GoWild" over letterspaced "Board").
+- **Flight card = the reference's public pattern**: top line is the
+  full date; large fare price coloured by class with "Seats: N" in
+  GoWild green; ONE body sentence ("Departs 6:05 AM from ATL, arrives
+  8:55 AM in LAX. Nonstop."); duration + stops + flight number in the
+  statbar; actions are Details (chevron → fare table GoWild/Den/
+  Standard + FLIGHTS breakdown), bell, and **Book as a text link**.
+  The old big-times route row is gone from flight cards.
+- **Overlap defect fixed**: the statbar forced `flex-wrap: nowrap`,
+  so inside the narrower expanded-destination container the Details
+  chevron overlapped the "Arrives …" stat at desktop widths. Stats
+  and actions now wrap; the arrival date moved into the sentence and
+  the segment details.
+- **Destination tiles**: price is the hero; the destination code is a
+  condensed name line under the fare, not the biggest element.
+- **Calendar is a mode**: ONE-WAY / CALENDAR tabs in the search area
+  (the month view previously existed only as an API + a panel under
+  route results). Calendar mode needs a destination; with none picked
+  it prompts for one. Picking a day returns to One-way for that date.
+- **CTAs**: primary buttons are solid orange rectangles, black text,
+  uppercase (`.btn-primary`, `.btn-cta`); Book in flight cards is the
+  `.book-link` text link.
+
+**Still unmirrored, by necessity**: FlyGoWild's logged-in app screens
+(search internals, their calendar view, Scouty AI, map, multi-city)
+are login-walled — a browser check confirms the gate, so those flows
+cannot be traced; our versions follow the public structure and the
+shared component language. Data-bound gaps also stand: our Frontier
+feed has GoWild seat counts only (no per-class "At this price: N" for
+Den/Standard), and per-leg segment rows are impossible (one itinerary
+record per flight, combined flight numbers).
 
 Hard constraints that were kept while doing it:
 

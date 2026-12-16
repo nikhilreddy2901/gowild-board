@@ -347,6 +347,7 @@ export default function Home() {
   const todayStr = useMemo(() => fmtDate(new Date()), []);
   const [origin, setOrigin] = useState("DFW");
   const [destination, setDestination] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"oneway" | "calendar">("oneway");
   const [date, setDate] = useState(() => fmtDate(new Date(Date.now() + 24 * 3600 * 1000)));
   const [calMonth, setCalMonth] = useState(() => date.slice(0, 7));
   const [restored, setRestored] = useState(false);
@@ -426,6 +427,7 @@ export default function Home() {
           origin: string;
           destination: string | null;
           date: string;
+          viewMode: "oneway" | "calendar";
           nonstopOnly: boolean;
           maxPrice: number | null;
           departAfter: number | null;
@@ -433,6 +435,7 @@ export default function Home() {
         }>;
         // eslint-disable-next-line react-hooks/set-state-in-effect
         if (s.origin) setOrigin(s.origin);
+        if (s.viewMode) setViewMode(s.viewMode);
         if (s.destination !== undefined) setDestination(s.destination);
         if (s.date && s.date >= fmtDate(new Date())) setDate(s.date);
         if (typeof s.nonstopOnly === "boolean") setNonstopOnly(s.nonstopOnly);
@@ -451,12 +454,12 @@ export default function Home() {
     try {
       localStorage.setItem(
         UI_STORAGE_KEY,
-        JSON.stringify({ origin, destination, date, nonstopOnly, maxPrice, departAfter, sortBy }),
+        JSON.stringify({ origin, destination, date, viewMode, nonstopOnly, maxPrice, departAfter, sortBy }),
       );
     } catch {
       /* ignore */
     }
-  }, [restored, origin, destination, date, nonstopOnly, maxPrice, departAfter, sortBy]);
+  }, [restored, origin, destination, date, viewMode, nonstopOnly, maxPrice, departAfter, sortBy]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -1138,6 +1141,31 @@ export default function Home() {
           </button>
         </div>
 
+        {/* Mode tabs (the reference's ONE-WAY / CALENDAR switch): the
+            month calendar is a first-class mode, not a panel buried
+            under route results. */}
+        <div className="mode-tabs" role="tablist" aria-label="Search mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "oneway"}
+            className={viewMode === "oneway" ? "active" : ""}
+            onClick={() => setViewMode("oneway")}
+          >
+            One-way
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "calendar"}
+            className={viewMode === "calendar" ? "active" : ""}
+            onClick={() => setViewMode("calendar")}
+          >
+            Calendar
+          </button>
+        </div>
+
+        {viewMode === "oneway" && (
         <div style={{ marginTop: 16 }}>
           <div className="date-row">
             {days.map((d) => (
@@ -1156,6 +1184,7 @@ export default function Home() {
             ))}
           </div>
         </div>
+        )}
 
         <div className="controls-row">
           <span className="controls-label" id="nonstop-lbl">
@@ -1222,8 +1251,8 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ---------- Calendar (route mode) ---------- */}
-      {destination && (
+      {/* ---------- Calendar mode ---------- */}
+      {destination && viewMode === "calendar" && (
         <CalendarPanel
           origin={origin}
           destination={destination}
@@ -1234,13 +1263,33 @@ export default function Home() {
           error={calError}
           onRetry={() => void loadCalendar(origin, destination, calMonth, true)}
           selectedDate={date}
-          onPickDay={pickDate}
+          onPickDay={(d) => {
+            pickDate(d);
+            setViewMode("oneway");
+          }}
           todayStr={todayStr}
         />
       )}
+      {!destination && viewMode === "calendar" && (
+        <div className="filtered-empty">
+          <span className="big">Pick a destination first</span>
+          The month calendar prices one route at a time. Choose where
+          you&apos;re headed and we&apos;ll shade the whole month by its
+          cheapest GoWild.
+          <div>
+            <button
+              type="button"
+              className="alert-btn retry-btn"
+              onClick={() => setPicker("dest")}
+            >
+              Choose a destination
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ---------- Results: board mode ---------- */}
-      {!destination && (
+      {!destination && viewMode === "oneway" && (
         <>
           {scan?.note && scan.source !== "error" && <div className="note">{scan.note}</div>}
           {scan?.refreshing && boardEntries.length === 0 && scan?.note && (
@@ -1319,7 +1368,7 @@ export default function Home() {
       )}
 
       {/* ---------- Results: route mode ---------- */}
-      {destination && (
+      {destination && viewMode === "oneway" && (
         <>
           <div className="results-head">
             <div className="rh-main">

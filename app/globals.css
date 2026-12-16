@@ -564,6 +564,35 @@ button { font: inherit; color: inherit; }
 .swap-btn:active { background: var(--border); }
 .swap-btn:disabled { opacity: 0.4; cursor: default; }
 
+/* ---------- Mode tabs (ONE-WAY / CALENDAR) ---------- */
+
+.mode-tabs {
+  display: flex;
+  gap: 6px;
+  margin-top: 14px;
+}
+.mode-tabs button {
+  flex: 1;
+  min-height: 46px;
+  padding: 8px 10px;
+  background: rgba(var(--overlay-rgb), 0.04);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+.mode-tabs button.active {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
 /* ---------- Bottom sheet ---------- */
 
 .sheet-backdrop {
