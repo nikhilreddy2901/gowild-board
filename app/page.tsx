@@ -958,9 +958,9 @@ export default function Home() {
         <div className="brand-text">
           <span className="brand-wordmark">
             <span className="brand-line-1">GoWild</span>
+            <span className="brand-slash">/</span>
             <span className="brand-line-2">Board</span>
           </span>
-          <span className="brand-sub">Quit searching. Start hunting.</span>
         </div>
         <div className="live-dot-wrap" aria-label={activeSource ? sourceShort(activeSource) : "Loading"}>
           <span
@@ -998,52 +998,6 @@ export default function Home() {
           {bgRefreshing && <span className="refreshing-note"> · Refreshing…</span>}
         </div>
       )}
-
-      {/* ---------- Watches (the core) ---------- */}
-      <section>
-        <div className="results-head" style={{ marginTop: 18 }}>
-          <div className="rh-main">
-            <p>
-              Your <strong>traps</strong>
-            </p>
-            <span className="rh-sub">
-              {watches.length > 0
-                ? `${activeWatchCount} active · swept every few minutes`
-                : "Set one and close the app"}
-            </span>
-          </div>
-          <button type="button" className="btn-cta" onClick={openNewWatch}>
-            + Set a trap
-          </button>
-        </div>
-        {watchesLoaded && watches.length > 0 && push.state !== "subscribed" && push.state !== "checking" && (
-          <div className="watch-warn">
-            Alerts aren&apos;t on for this phone yet — your watches can&apos;t buzz you.
-          </div>
-        )}
-        {!watchesLoaded && <div className="note">Loading your traps…</div>}
-        {watchesLoaded && watches.length === 0 && (
-          <div className="alerts-body" style={{ marginTop: 2 }}>
-            Set the trap, then close the app. We sweep every few minutes and
-            buzz your phone the second a GoWild seat opens. Tap{" "}
-            <b>+ Set a trap</b>, or search a route below and tap the bell on
-            any flight card.
-          </div>
-        )}
-        {watches.length > 0 && (
-          <div className="flight-card-list">
-            {watches.map((w) => (
-              <WatchCard
-                key={w.id}
-                watch={w}
-                status={watchStatus[w.id]}
-                onOpen={() => openWatchRoute(w)}
-                onDelete={() => void deleteWatchById(w.id)}
-              />
-            ))}
-          </div>
-        )}
-      </section>
 
       {/* ---------- Search: THE HUNT ---------- */}
       <section className="panel">
@@ -1363,6 +1317,52 @@ export default function Home() {
       )}
 
       <NotifyPanel push={push} />
+
+      {/* ---------- Watches (the core) ---------- */}
+      <section>
+        <div className="results-head" style={{ marginTop: 18 }}>
+          <div className="rh-main">
+            <p>
+              Your <strong>traps</strong>
+            </p>
+            <span className="rh-sub">
+              {watches.length > 0
+                ? `${activeWatchCount} active · swept every few minutes`
+                : "Set one and close the app"}
+            </span>
+          </div>
+          <button type="button" className="btn-cta" onClick={openNewWatch}>
+            + Set a trap
+          </button>
+        </div>
+        {watchesLoaded && watches.length > 0 && push.state !== "subscribed" && push.state !== "checking" && (
+          <div className="watch-warn">
+            Alerts aren&apos;t on for this phone yet — your watches can&apos;t buzz you.
+          </div>
+        )}
+        {!watchesLoaded && <div className="note">Loading your traps…</div>}
+        {watchesLoaded && watches.length === 0 && (
+          <div className="alerts-body" style={{ marginTop: 2 }}>
+            Set the trap, then close the app. We sweep every few minutes and
+            buzz your phone the second a GoWild seat opens. Tap{" "}
+            <b>+ Set a trap</b>, or search a route above and tap the bell on
+            any flight card.
+          </div>
+        )}
+        {watches.length > 0 && (
+          <div className="flight-card-list">
+            {watches.map((w) => (
+              <WatchCard
+                key={w.id}
+                watch={w}
+                status={watchStatus[w.id]}
+                onOpen={() => openWatchRoute(w)}
+                onDelete={() => void deleteWatchById(w.id)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="foot-note">
         Seats drop the day before departure. Prices include taxes, exactly

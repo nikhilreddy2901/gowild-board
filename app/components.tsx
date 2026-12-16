@@ -710,21 +710,38 @@ export function FlightCard({
           <div className="flight-headline-fare">
             <strong className={`fare-price-${headline.kind}`}>{price(headline.value)}</strong>
             <span className={`fare-price-${headline.kind}`}>{FARE_KIND_LABEL[headline.kind]}</span>
-            {headlineSmall && (
-              <small className={headline.kind === "gowild" ? "seats-green" : undefined}>
-                {headlineSmall}
-              </small>
-            )}
+            {headlineSmall && <small className="seats-line">{headlineSmall}</small>}
           </div>
         )}
       </div>
 
-      {/* The reference card's body is ONE sentence — departs/arrives/stops —
-          not a big-times route row. The times live here and in Details. */}
-      <p className="flight-sentence">
+      {/* The sentence is the card's screen-reader text (the reference's
+          SR pattern); the VISUAL middle is the times/route-line row. */}
+      <p className="sr-only">
         Departs {f.departTime} from {origin}, arrives {f.arriveTime} in {destination}
         {f.nextDayArrival ? " (+1 day)" : ""}. {stopsSentence(f)}
       </p>
+      <div className="fx-route" aria-hidden="true">
+        <div className="fx-end">
+          <span className="fx-time">{f.departTime}</span>
+          <span className="fx-code">{origin}</span>
+        </div>
+        <div className="fx-mid">
+          <span className="fx-line">
+            <PlaneIcon size={14} />
+          </span>
+          <span className={`fx-stops${f.stops === 0 ? " is-nonstop" : ""}`}>
+            {f.stops === 0 ? "Nonstop" : f.stopsText}
+          </span>
+        </div>
+        <div className="fx-end fx-end-r">
+          <span className="fx-time">
+            {f.arriveTime}
+            {f.nextDayArrival && <sup className="fx-plus">+1d</sup>}
+          </span>
+          <span className="fx-code">{destination}</span>
+        </div>
+      </div>
 
       <div className="flight-statbar">
         <div className="flight-stats">
@@ -744,12 +761,13 @@ export function FlightCard({
         <div className="flight-actions">
           <button
             type="button"
-            className="details-button"
+            className="details-btn"
             onClick={() => setExpanded((x) => !x)}
             aria-expanded={expanded}
             aria-label={`Details for flight ${f.flightNumbers}`}
           >
-            <span className="details-chevron">
+            {expanded ? "Hide details" : "Details"}
+            <span className={`details-chevron${expanded ? " open" : ""}`}>
               <ChevronIcon />
             </span>
           </button>
@@ -763,7 +781,7 @@ export function FlightCard({
             <BellIcon size={17} />
           </button>
           <a
-            className="book-link"
+            className="btn-book"
             href={bookingUrl(origin, destination, date)}
             target="_blank"
             rel="noreferrer"
@@ -776,6 +794,7 @@ export function FlightCard({
 
       {expanded && (
         <div className="flight-card-details">
+          <div className="fd-eyebrow">Fare details</div>
           <div className="fare-breakdown">
             {fareCell(
               "gowild",
