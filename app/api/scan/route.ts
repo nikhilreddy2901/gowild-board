@@ -42,6 +42,8 @@ export interface ScanEntry {
   bestGoWildSeats: string | null;
   bestGoWildDepartTime: string | null;
   bestGoWildNonstop: boolean;
+  bestDen: number | null;
+  bestDenNonstop: boolean;
   bestCash: number | null;
   bestCashNonstop: boolean;
 }
@@ -57,6 +59,10 @@ function summarize(destination: string, flights: FlightFare[]): ScanEntry | null
   const bestCash = flights.length
     ? flights.reduce((a, b) => ((a.cash ?? Infinity) <= (b.cash ?? Infinity) ? a : b))
     : null;
+  const den = flights.filter((f) => f.discountDen != null);
+  const bestDen = den.length
+    ? den.reduce((a, b) => ((a.discountDen ?? Infinity) <= (b.discountDen ?? Infinity) ? a : b))
+    : null;
   return {
     destination,
     city: cityOf(destination),
@@ -66,6 +72,8 @@ function summarize(destination: string, flights: FlightFare[]): ScanEntry | null
     bestGoWildSeats: bestGw?.goWildSeats ?? null,
     bestGoWildDepartTime: bestGw?.departTime ?? null,
     bestGoWildNonstop: bestGw ? bestGw.stops === 0 : false,
+    bestDen: bestDen?.discountDen ?? null,
+    bestDenNonstop: bestDen ? bestDen.stops === 0 : false,
     bestCash: bestCash?.cash ?? null,
     bestCashNonstop: bestCash ? bestCash.stops === 0 : false,
   };
@@ -89,15 +97,17 @@ export async function GET(req: NextRequest) {
     );
   }
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const adtRaw = Number(req.nextUrl.searchParams.get("adt") ?? "1");
+  const adt = Number.isFinite(adtRaw) ? Math.min(6, Math.max(1, Math.trunc(adtRaw))) : 1;
   const destinations = SCAN_DESTINATIONS[origin] ?? [];
 
   // 1) Assemble the board from whatever is banked right now.
   const banked = await peekManyRoutes(
-    destinations.map((d) => ({ origin, destination: d, date })),
+    destinations.map((d) => ({ origin, destination: d, date, adt })),
   );
   const entries: ScanEntry[] = [];
   const outcomes = new Map<string, DestOutcome>();
-  const revalidateList: { origin: string; destination: string; date: string }[] = [];
+  const revalidateList: { origin: string; destination: string; date: string; adt?: number }[] = [];
   let bankedCount = 0;
   destinations.forEach((dest, i) => {
     const b = banked[i];
@@ -106,15 +116,16 @@ export async function GET(req: NextRequest) {
       const entry = summarize(dest, b.result.flights);
       if (entry) entries.push(entry);
       outcomes.set(dest, b.fresh ? "live" : "stale");
-      if (b.stale) revalidateList.push({ origin, destination: dest, date });
-    } else if (seedHasRoute(origin, dest, date)) {
+      if (b.stale) revalidateList.push({ origin, destination: dest, date, adt });
+    } else if (adt === 1 && seedHasRoute(origin, dest, date)) {
+      // Seed data is ADT=1 only.
       const entry = summarize(dest, seedRoute(origin, dest, date).flights);
       if (entry) entries.push(entry);
       outcomes.set(dest, "seed");
-      revalidateList.push({ origin, destination: dest, date });
+      revalidateList.push({ origin, destination: dest, date, adt });
     } else {
       outcomes.set(dest, "pending");
-      revalidateList.push({ origin, destination: dest, date });
+      revalidateList.push({ origin, destination: dest, date, adt });
     }
   });
 
@@ -133,6 +144,7 @@ export async function GET(req: NextRequest) {
           attempts: 1,
           paceGapMs: 3000,
           revalidate: false,
+          adt,
         });
         const entry = summarize(dest, result.flights);
         if (entry) entries.push(entry);
@@ -146,7 +158,7 @@ export async function GET(req: NextRequest) {
   // 3) Background revalidation for anything not fresh — or, on an explicit
   // fresh request, for everything. Never blocks this response.
   const bgItems = fresh
-    ? destinations.map((d) => ({ origin, destination: d, date }))
+    ? destinations.map((d) => ({ origin, destination: d, date, adt }))
     : revalidateList;
   let refreshing = false;
   if (bgItems.length > 0) {
@@ -204,6 +216,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     origin,
     date,
+    adt,
     source,
     note,
     entries,

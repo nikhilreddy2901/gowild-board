@@ -33,8 +33,10 @@ export async function GET(req: NextRequest) {
     );
   }
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const adtRaw = Number(req.nextUrl.searchParams.get("adt") ?? "1");
+  const adt = Number.isFinite(adtRaw) ? Math.min(6, Math.max(1, Math.trunc(adtRaw))) : 1;
   try {
-    const result = await fetchRouteCached(origin, destination, date, { fresh });
+    const result = await fetchRouteCached(origin, destination, date, { fresh, adt });
     const { live: _live, stale, ...rest } = result;
     void _live;
     return NextResponse.json({
@@ -47,7 +49,8 @@ export async function GET(req: NextRequest) {
     });
   } catch {
     // Frontier unreachable / bot-walled from this server.
-    if (seedHasRoute(origin, destination, date)) {
+    // Seed data is ADT=1 only — never serve it for a multi-passenger query.
+    if (adt === 1 && seedHasRoute(origin, destination, date)) {
       // Verified seed fallback, honestly labelled (never treated as live).
       const seed = seedRoute(origin, destination, date);
       const { live: _live, stale: _stale, ...rest } = seed;

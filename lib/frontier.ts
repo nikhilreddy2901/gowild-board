@@ -8,7 +8,11 @@
  *   2. GET https://booking.flyfrontier.com/Flight/Select with those cookies
  *      -> HTML page with `FlightData = '{&quot;...&quot;}'` embedded JSON.
  * The JSON carries per-flight `isGoWildFareEnabled`, `goWildFare`,
- * `goWildFareSeatsRemaining`, `standardFare`, `discountDenFare`, legs, times.
+ * per-class seat strings (`goWildFareSeatsRemaining`,
+ * `standardFareSeatsRemaining`, `discountDenFareSeatsRemaining` — "N Seat(s)
+ * Left!" or null), `standardFare`, `discountDenFare`, and per-leg segments
+ * (stations, flight numbers, formatted times/durations). The feed honours
+ * the ADT passenger count: fares stay per-person, availability changes.
  * No login is needed. The site sits behind DataDome bot protection, so a
  * fetch can be blocked (challenge page with no FlightData) — callers must
  * treat that as "source unavailable" and fall back honestly.
@@ -23,6 +27,17 @@ if (process.env.VERCEL_BLOB_RETRIES === undefined) {
   process.env.VERCEL_BLOB_RETRIES = "2";
 }
 
+export interface FlightSegment {
+  from: string;
+  to: string;
+  flightNumber: string;
+  departTime: string;
+  arriveTime: string;
+  departISO: string;
+  arriveISO: string;
+  duration: string;
+}
+
 export interface FlightFare {
   flightNumbers: string;
   departISO: string;
@@ -35,8 +50,12 @@ export interface FlightFare {
   goWild: number | null;
   goWildSeats: string | null;
   cash: number | null;
+  cashSeats: string | null;
   discountDen: number | null;
+  discountDenSeats: string | null;
   nextDayArrival: boolean;
+  /** Per-leg segments from the raw FlightData legs (FlyGoWild FLIGHTS breakdown). */
+  segments: FlightSegment[];
 }
 
 export interface RouteResult {
@@ -49,6 +68,8 @@ export interface RouteResult {
   fetchedAt: number;
   /** True when this is previously-fetched live data served because a fresh fetch failed (or is still running). */
   stale: boolean;
+  /** Passenger (ADT) count the fares were fetched for. Fares are per-person. */
+  adt: number;
 }
 
 const UA =
@@ -73,10 +94,13 @@ function decodeFlightData(html: string): unknown | null {
 interface RawLeg {
   flightNumber?: number;
   carrierCode?: string;
+  departureStation?: string;
+  arrivalStation?: string;
   departureDate?: string;
   arrivalDate?: string;
   departureDateFormatted?: string;
   arrivalDateFormatted?: string;
+  durationFormatted?: string;
 }
 interface RawFlight {
   legs?: RawLeg[];
@@ -87,7 +111,9 @@ interface RawFlight {
   goWildFare?: number;
   goWildFareSeatsRemaining?: string | null;
   standardFare?: number;
+  standardFareSeatsRemaining?: string | null;
   discountDenFare?: number;
+  discountDenFareSeatsRemaining?: string | null;
   isNextDayArrival?: boolean;
 }
 
@@ -117,11 +143,23 @@ function mapFlights(data: unknown): FlightFare[] {
             : null,
         goWildSeats: f.goWildFareSeatsRemaining ?? null,
         cash: typeof f.standardFare === "number" && f.standardFare > 0 ? f.standardFare : null,
+        cashSeats: f.standardFareSeatsRemaining ?? null,
         discountDen:
           typeof f.discountDenFare === "number" && f.discountDenFare > 0
             ? f.discountDenFare
             : null,
+        discountDenSeats: f.discountDenFareSeatsRemaining ?? null,
         nextDayArrival: Boolean(f.isNextDayArrival),
+        segments: legs.map((l) => ({
+          from: l.departureStation ?? "",
+          to: l.arrivalStation ?? "",
+          flightNumber: `${l.carrierCode ?? "F9"} ${l.flightNumber ?? ""}`.trim(),
+          departTime: l.departureDateFormatted ?? "",
+          arriveTime: l.arrivalDateFormatted ?? "",
+          departISO: l.departureDate ?? "",
+          arriveISO: l.arrivalDate ?? "",
+          duration: l.durationFormatted ?? "",
+        })),
       });
     }
   }
@@ -147,6 +185,7 @@ export async function fetchRouteLive(
   destination: string,
   date: string,
   deadlineAt?: number,
+  adt = 1,
 ): Promise<RouteResult> {
   const startedAt = Date.now();
   const deadline = deadlineAt ?? startedAt + OVERALL_BUDGET_MS;
@@ -155,7 +194,7 @@ export async function fetchRouteLive(
     if (remaining <= 0) throw new Error("Frontier fetch exceeded its time budget");
     return Math.min(HOP_TIMEOUT_MS, remaining);
   };
-  const selectUrl = `https://booking.flyfrontier.com/Flight/InternalSelect?o1=${origin}&d1=${destination}&dd1=${date}&ADT=1&mon=true&promo=`;
+  const selectUrl = `https://booking.flyfrontier.com/Flight/InternalSelect?o1=${origin}&d1=${destination}&dd1=${date}&ADT=${adt}&mon=true&promo=`;
   // One consistent, browser-like header set for every hop (QA Bug 2).
   const headers: Record<string, string> = {
     "User-Agent": UA,
@@ -194,6 +233,7 @@ export async function fetchRouteLive(
         live: true,
         fetchedAt: Date.now(),
         stale: false,
+        adt,
       };
     }
   }
@@ -232,6 +272,7 @@ export async function fetchRouteLive(
       live: true,
       fetchedAt: Date.now(),
       stale: false,
+      adt,
     };
   }
   throw new Error("Frontier redirect chain did not reach a results page");
@@ -291,6 +332,15 @@ interface LiveFetchOpts {
   paceGapMs?: number;
   /** Live attempts before giving up. Aggregates pass 1 — their route-level retry pass is the retry. */
   attempts?: number;
+  /** Passenger count (ADT). Cache keys separate ADT>1 from the ADT=1 bank. */
+  adt?: number;
+}
+
+/** Cache key for a route+day. ADT=1 keeps the legacy key so the existing bank stays valid. */
+function routeKey(origin: string, destination: string, date: string, adt = 1): string {
+  return adt > 1
+    ? `${origin}-${destination}-${date}-a${adt}`
+    : `${origin}-${destination}-${date}`;
 }
 
 /**
@@ -306,16 +356,17 @@ async function fetchLiveWithRetry(
 ): Promise<RouteResult> {
   const budgetMs = opts?.budgetMs ?? OVERALL_BUDGET_MS;
   const attempts = opts?.attempts ?? 2;
+  const adt = opts?.adt ?? 1;
   const deadline = Date.now() + budgetMs;
   await paceGate(opts?.paceGapMs);
   try {
-    return await fetchRouteLive(origin, destination, date, deadline);
+    return await fetchRouteLive(origin, destination, date, deadline, adt);
   } catch (firstErr) {
     if (attempts <= 1 || Date.now() + 1500 >= deadline) throw firstErr;
     await sleep(800);
     await paceGate(opts?.paceGapMs);
     try {
-      return await fetchRouteLive(origin, destination, date, deadline);
+      return await fetchRouteLive(origin, destination, date, deadline, adt);
     } catch {
       throw firstErr;
     }
@@ -342,6 +393,7 @@ async function readBlobCache(
   destination: string,
   date: string,
   timeoutMs: number = BLOB_TIMEOUT_MS,
+  adt = 1,
 ): Promise<{ at: number; result: RouteResult } | null> {
   if (!blobEnabled()) return null;
   try {
@@ -367,6 +419,7 @@ async function readBlobCache(
         live: true,
         fetchedAt: doc.fetchedAt,
         stale: false,
+        adt,
       },
     };
   } catch {
@@ -376,7 +429,7 @@ async function readBlobCache(
 
 function persistBlobCache(result: RouteResult): void {
   if (!blobEnabled()) return;
-  const key = `${result.origin}-${result.destination}-${result.date}`;
+  const key = routeKey(result.origin, result.destination, result.date, result.adt ?? 1);
   const write = async () => {
     try {
       const { put } = await import("@vercel/blob");
@@ -409,7 +462,7 @@ function fetchDeduped(
   date: string,
   opts?: LiveFetchOpts,
 ): Promise<RouteResult> {
-  const key = `${origin}-${destination}-${date}`;
+  const key = routeKey(origin, destination, date, opts?.adt ?? 1);
   const existing = inflight.get(key);
   if (existing) return existing;
   const p = fetchLiveWithRetry(origin, destination, date, opts)
@@ -442,13 +495,14 @@ export async function fetchRouteCached(
   date: string,
   opts?: CachedFetchOpts,
 ): Promise<RouteResult> {
-  const key = `${origin}-${destination}-${date}`;
+  const adt = opts?.adt ?? 1;
+  const key = routeKey(origin, destination, date, adt);
   let entry = cache.get(key);
 
   if (!entry && !opts?.fresh) {
     // Memory miss: consult the shared Blob layer before touching Frontier,
     // so a day any endpoint already fetched is never re-fetched live.
-    const shared = await readBlobCache(key, origin, destination, date);
+    const shared = await readBlobCache(key, origin, destination, date, BLOB_TIMEOUT_MS, adt);
     if (shared) {
       cache.set(key, shared);
       entry = shared;
@@ -506,11 +560,12 @@ export async function peekRouteCache(
   origin: string,
   destination: string,
   date: string,
+  adt = 1,
 ): Promise<BankedRoute | null> {
-  const key = `${origin}-${destination}-${date}`;
+  const key = routeKey(origin, destination, date, adt);
   let entry = cache.get(key);
   if (!entry) {
-    const shared = await readBlobCache(key, origin, destination, date, PEEK_BLOB_TIMEOUT_MS);
+    const shared = await readBlobCache(key, origin, destination, date, PEEK_BLOB_TIMEOUT_MS, adt);
     if (shared) {
       cache.set(key, shared);
       entry = shared;
@@ -527,7 +582,7 @@ export async function peekRouteCache(
  * Frontier traffic only.
  */
 export async function peekManyRoutes(
-  items: { origin: string; destination: string; date: string }[],
+  items: { origin: string; destination: string; date: string; adt?: number }[],
 ): Promise<(BankedRoute | null)[]> {
   const out: (BankedRoute | null)[] = new Array(items.length).fill(null);
   let idx = 0;
@@ -535,7 +590,7 @@ export async function peekManyRoutes(
     while (idx < items.length) {
       const i = idx++;
       const it = items[i];
-      out[i] = await peekRouteCache(it.origin, it.destination, it.date);
+      out[i] = await peekRouteCache(it.origin, it.destination, it.date, it.adt ?? 1);
     }
   }
   await Promise.all(
@@ -554,11 +609,11 @@ const backgroundQueued = new Set<string>();
  * Successes bank into the shared cache (memory + Blob) for the next load.
  */
 export function scheduleBackgroundRevalidation(
-  items: { origin: string; destination: string; date: string }[],
+  items: { origin: string; destination: string; date: string; adt?: number }[],
 ): void {
-  const todo: { origin: string; destination: string; date: string }[] = [];
+  const todo: { origin: string; destination: string; date: string; adt?: number }[] = [];
   for (const it of items) {
-    const key = `${it.origin}-${it.destination}-${it.date}`;
+    const key = routeKey(it.origin, it.destination, it.date, it.adt ?? 1);
     if (backgroundQueued.has(key) || inflight.has(key)) continue;
     backgroundQueued.add(key);
     todo.push(it);
@@ -566,12 +621,13 @@ export function scheduleBackgroundRevalidation(
   if (!todo.length) return;
   const run = async () => {
     for (const it of todo) {
-      const key = `${it.origin}-${it.destination}-${it.date}`;
+      const key = routeKey(it.origin, it.destination, it.date, it.adt ?? 1);
       try {
         await fetchDeduped(it.origin, it.destination, it.date, {
           attempts: 1,
           paceGapMs: 3000,
           budgetMs: 20000,
+          adt: it.adt ?? 1,
         });
       } catch {
         /* background refresh is best-effort */

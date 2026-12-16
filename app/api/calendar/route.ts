@@ -73,6 +73,8 @@ export async function GET(req: NextRequest) {
   const destination = (req.nextUrl.searchParams.get("destination") ?? "").toUpperCase();
   const month = req.nextUrl.searchParams.get("month") ?? "";
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const adtRaw = Number(req.nextUrl.searchParams.get("adt") ?? "1");
+  const adt = Number.isFinite(adtRaw) ? Math.min(6, Math.max(1, Math.trunc(adtRaw))) : 1;
   if (!CODE.test(origin) || !CODE.test(destination) || !MONTH.test(month)) {
     return NextResponse.json(
       { error: "Expected ?origin=XXX&destination=YYY&month=YYYY-MM" },
@@ -98,10 +100,10 @@ export async function GET(req: NextRequest) {
 
   // Assemble the month from banked days only — no live fetching here.
   const banked = await peekManyRoutes(
-    fetchDays.map((date) => ({ origin, destination, date })),
+    fetchDays.map((date) => ({ origin, destination, date, adt })),
   );
   const outcomes = new Map<string, DayOutcome>();
-  const revalidateList: { origin: string; destination: string; date: string }[] = [];
+  const revalidateList: { origin: string; destination: string; date: string; adt?: number }[] = [];
   fetchDays.forEach((date, i) => {
     const day = byDate.get(date)!;
     const b = banked[i];
@@ -109,23 +111,23 @@ export async function GET(req: NextRequest) {
       fillFromFlights(day, b.result.flights);
       day.status = b.fresh ? "ok" : "stale";
       outcomes.set(date, b.fresh ? "live" : "stale");
-      if (b.stale) revalidateList.push({ origin, destination, date });
-    } else if (seedHasRoute(origin, destination, date)) {
+      if (b.stale) revalidateList.push({ origin, destination, date, adt });
+    } else if (adt === 1 && seedHasRoute(origin, destination, date)) {
       fillFromFlights(day, seedRoute(origin, destination, date).flights);
       day.status = "seed";
       outcomes.set(date, "seed");
-      revalidateList.push({ origin, destination, date });
+      revalidateList.push({ origin, destination, date, adt });
     } else {
       day.status = "pending";
       outcomes.set(date, "pending");
-      revalidateList.push({ origin, destination, date });
+      revalidateList.push({ origin, destination, date, adt });
     }
   });
 
   // Background-fill everything not fresh — or, on an explicit fresh
   // request, every day in the month. Never blocks this response.
   const bgItems = fresh
-    ? fetchDays.map((date) => ({ origin, destination, date }))
+    ? fetchDays.map((date) => ({ origin, destination, date, adt }))
     : revalidateList;
   let refreshing = false;
   if (bgItems.length > 0) {

@@ -23,8 +23,22 @@ const SEED: Record<string, FlightFare[]> = {
       goWild: 58.98,
       goWildSeats: "2 Seats Left!",
       cash: 160.98,
+      cashSeats: null,
       discountDen: 159.98,
+      discountDenSeats: null,
       nextDayArrival: false,
+      segments: [
+        {
+          from: "MDW",
+          to: "DFW",
+          flightNumber: "F9 2999",
+          departTime: "6:01 AM",
+          arriveTime: "8:46 AM",
+          departISO: "2026-12-18T06:01:00",
+          arriveISO: "2026-12-18T08:46:00",
+          duration: "2h 45m",
+        },
+      ],
     },
   ],
   "ORD-DFW-2026-12-18": [
@@ -40,15 +54,29 @@ const SEED: Record<string, FlightFare[]> = {
       goWild: null,
       goWildSeats: null,
       cash: 178.98,
+      cashSeats: null,
       discountDen: 177.98,
+      discountDenSeats: null,
       nextDayArrival: false,
+      segments: [
+        {
+          from: "ORD",
+          to: "DFW",
+          flightNumber: "F9 3241",
+          departTime: "3:57 PM",
+          arriveTime: "6:52 PM",
+          departISO: "2026-12-18T15:57:00",
+          arriveISO: "2026-12-18T18:52:00",
+          duration: "2h 55m",
+        },
+      ],
     },
   ],
 };
 
 export function seedRoute(origin: string, destination: string, date: string): RouteResult {
   const flights = SEED[`${origin}-${destination}-${date}`] ?? [];
-  return { origin, destination, date, flights, live: false, fetchedAt: 0, stale: false };
+  return { origin, destination, date, flights, live: false, fetchedAt: 0, stale: false, adt: 1 };
 }
 
 export function seedHasRoute(origin: string, destination: string, date: string): boolean {
