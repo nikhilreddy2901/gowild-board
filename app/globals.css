@@ -901,7 +901,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 .flight-option-date {
   color: var(--muted);
   font-family: var(--font-mono);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   font-size: 11px;
 }
 .flight-card-label { font-size: 13px; font-weight: 650; color: var(--text); }
@@ -922,6 +923,19 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   font-weight: 900;
 }
 .flight-headline-fare small { color: var(--muted); font-size: 10px; }
+/* "Seats: N" rides in GoWild green next to the green price (reference). */
+.flight-headline-fare small.seats-green { color: var(--gw); font-weight: 700; }
+
+/* The card body sentence: "Departs 6:05 AM from ATL, arrives 8:55 AM in
+   LAX. Nonstop." — the reference card's primary pattern. */
+.flight-sentence {
+  margin: 0;
+  padding: 12px 20px 0;
+  font-size: 15.5px;
+  font-weight: 550;
+  line-height: 1.45;
+  color: var(--text);
+}
 .fare-price-gowild { color: var(--gw); }
 .fare-price-discount-den { color: var(--den); }
 .fare-price-standard { color: var(--std); }
@@ -1007,16 +1021,23 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 }
 .flight-path-nonstop.connecting { color: var(--amber-text); }
 
+/* Defect fix (visual-parity pass): the statbar previously forced
+   flex-wrap: nowrap on both rows, so at desktop width inside the narrow
+   expanded-destination container the stats and the Details/bell/Book
+   actions overflowed into each other (the chevron overlapped the
+   "Arrives …" stat). Stats and actions now wrap onto their own line
+   instead of colliding, at every width. */
 .flight-statbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   border-top: 1px solid rgba(var(--overlay-rgb), 0.07);
-  gap: 12px 18px;
+  gap: 10px 18px;
   margin: 16px 20px 0;
   padding-top: 14px;
   padding-bottom: 18px;
 }
-.flight-stats { display: flex; align-items: center; flex-wrap: nowrap; gap: 9px 18px; min-width: 0; }
+.flight-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 18px; min-width: 0; }
 .flight-stat {
   display: inline-flex;
   align-items: center;
@@ -1259,7 +1280,12 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   color: var(--accent);
 }
 .alert-route { padding-top: 4px; cursor: pointer; }
-.alert-route .flight-endpoint strong { font-size: clamp(20px, 4.5vw, 24px); }
+.alert-route .flight-endpoint strong {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 7vw, 34px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
 .alert-route .flight-endpoint span { letter-spacing: 0.04em; text-transform: none; font-family: var(--font-ui); font-weight: 600; font-size: 11px; }
 .alert-statbar {
   display: grid;
@@ -1326,12 +1352,22 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   justify-content: space-between;
   gap: 10px;
 }
+/* Destination name is a condensed line UNDER the fare — the price is
+   the tile's hero now, not the giant code (visual-parity fix). */
+.dest-card-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 12px;
+  min-width: 0;
+}
 .dest-card-code {
-  font-size: clamp(34px, 9vw, 44px);
-  font-weight: 850;
-  line-height: 0.95;
-  letter-spacing: 0;
-  margin-top: 8px;
+  font-family: var(--font-display);
+  font-size: clamp(25px, 6.4vw, 31px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 .dest-card-city { color: var(--muted); font-size: 13.5px; }
 .gw-none { font-size: 17px; font-weight: 700; color: var(--muted); padding-top: 6px; }
@@ -1340,7 +1376,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 .dest-card-fare .flight-headline-fare { justify-items: start; text-align: left; }
 .dest-card-meta {
@@ -1391,9 +1427,9 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 
 @media (max-width: 560px) {
   .flight-card-head, .flight-route { padding-inline: 14px; }
+  .flight-sentence { padding-inline: 14px; }
   .flight-statbar { gap: 10px 12px; margin-inline: 14px; }
   .flight-stats { gap: 12px; }
-  .flight-stat-arrival { display: none; }
   .flight-card-details { gap: 10px; padding: 12px; }
   .fare-breakdown { grid-template-columns: 1fr; gap: 0; border: 1px solid rgba(var(--overlay-rgb), 0.08); border-radius: 6px; overflow: hidden; }
   .fare-detail {

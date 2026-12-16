@@ -1819,15 +1819,17 @@ function DestCard({
           </span>
           <span>{longDate(date)}</span>
         </span>
-        <span className="dest-card-code">{e.destination}</span>
-        <span className="dest-card-city">{e.city}</span>
+        {/* Price dominates the tile (the reference's hierarchy) — the
+            destination name is a condensed line under it, not the hero. */}
         <span className="dest-card-fare">
           {e.bestGoWild != null ? (
             <span className="flight-headline-fare">
               <strong className="fare-price-gowild">{price(e.bestGoWild)}</strong>
               <span className="fare-price-gowild">GoWild</span>
               {(gwSeats != null || seats) && (
-                <small>{gwSeats != null ? `Seats: ${gwSeats}` : seats!.text}</small>
+                <small className="seats-green">
+                  {gwSeats != null ? `Seats: ${gwSeats}` : seats!.text}
+                </small>
               )}
             </span>
           ) : e.bestCash != null ? (
@@ -1846,6 +1848,10 @@ function DestCard({
           >
             <ChevronIcon />
           </span>
+        </span>
+        <span className="dest-card-name">
+          <span className="dest-card-code">{e.destination}</span>
+          <span className="dest-card-city">{e.city}</span>
         </span>
         <span className="dest-card-meta">
           <span className={e.nonstopCount > 0 ? "res-good" : ""}>
@@ -1927,6 +1933,13 @@ function arriveLabel(f: FlightFare): string {
   const d = new Date(f.arriveISO);
   if (Number.isNaN(d.getTime())) return "";
   return `Arrives ${d.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
+}
+
+/** Sentence-case stops clause for the card's depart/arrive sentence. */
+function stopsSentence(f: FlightFare): string {
+  const t = (f.stopsText || "").trim();
+  if (t) return /nonstop/i.test(t) ? "Nonstop." : `${t}.`;
+  return f.stops === 0 ? "Nonstop." : `${f.stops} stop${f.stops === 1 ? "" : "s"}.`;
 }
 
 function ClockIcon() {
@@ -2041,37 +2054,21 @@ function FlightCard({
           <div className="flight-headline-fare">
             <strong className={`fare-price-${headline.kind}`}>{price(headline.value)}</strong>
             <span className={`fare-price-${headline.kind}`}>{FARE_KIND_LABEL[headline.kind]}</span>
-            {headlineSmall && <small>{headlineSmall}</small>}
+            {headlineSmall && (
+              <small className={headline.kind === "gowild" ? "seats-green" : undefined}>
+                {headlineSmall}
+              </small>
+            )}
           </div>
         )}
       </div>
 
-      <div className="flight-route">
-        <span className="sr-only">
-          Departs {f.departTime} from {origin}, arrives {f.arriveTime} in {destination}. {f.stopsText}.
-        </span>
-        <div className="flight-endpoint" aria-hidden="true">
-          <strong>{f.departTime}</strong>
-          <span>{origin}</span>
-        </div>
-        <div className="flight-path" aria-hidden="true">
-          <span className="flight-path-track">
-            <span className="flight-path-plane">
-              <PlaneIcon size={17} />
-            </span>
-          </span>
-          <div className="flight-path-label">
-            <span className={`flight-path-nonstop${f.stops > 0 ? " connecting" : ""}`}>
-              {f.stopsText}
-            </span>
-          </div>
-        </div>
-        <div className="flight-endpoint flight-endpoint-arr" aria-hidden="true">
-          <strong>{f.arriveTime}</strong>
-          <span>{destination}</span>
-          {f.nextDayArrival && <small>+1 day</small>}
-        </div>
-      </div>
+      {/* The reference card's body is ONE sentence — departs/arrives/stops —
+          not a big-times route row. The times live here and in Details. */}
+      <p className="flight-sentence">
+        Departs {f.departTime} from {origin}, arrives {f.arriveTime} in {destination}
+        {f.nextDayArrival ? " (+1 day)" : ""}. {stopsSentence(f)}
+      </p>
 
       <div className="flight-statbar">
         <div className="flight-stats">
@@ -2083,9 +2080,9 @@ function FlightCard({
             <span className="flight-stat-dot" aria-hidden="true" />
             {f.stops === 0 ? "Nonstop" : f.stopsText}
           </span>
-          <span className="flight-stat flight-stat-arrival">
+          <span className="flight-stat">
             <CalIcon />
-            {arriveLabel(f)}
+            {f.flightNumbers}
           </span>
         </div>
         <div className="flight-actions">
@@ -2110,7 +2107,7 @@ function FlightCard({
             <BellIcon size={17} />
           </button>
           <a
-            className="book-button"
+            className="book-link"
             href={bookingUrl(origin, destination, date)}
             target="_blank"
             rel="noreferrer"
@@ -2158,6 +2155,7 @@ function FlightCard({
                   <strong>
                     {f.departTime} - {f.arriveTime}
                   </strong>
+                  {f.nextDayArrival && <span>{arriveLabel(f)}</span>}
                 </div>
               </div>
             </div>
