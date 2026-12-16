@@ -5,10 +5,10 @@ export interface Airport {
 
 export const AIRPORTS: Record<string, string> = {
   ABQ: "Albuquerque", ATL: "Atlanta", AUS: "Austin", BDL: "Hartford", BNA: "Nashville",
-  BOS: "Boston", BUF: "Buffalo", BWI: "Baltimore", CHS: "Charleston", CLE: "Cleveland",
+  BOS: "Boston", BQN: "Aguadilla", BUF: "Buffalo", BWI: "Baltimore", CHS: "Charleston", CLE: "Cleveland",
   CLT: "Charlotte", CMH: "Columbus", COS: "Colorado Springs", CVG: "Cincinnati",
   DAL: "Dallas Love", DCA: "Washington DC", DEN: "Denver", DFW: "Dallas/Fort Worth",
-  DSM: "Des Moines", DTW: "Detroit", ELP: "El Paso", FLL: "Fort Lauderdale",
+  DSM: "Des Moines", DTW: "Detroit", ELP: "El Paso", EWR: "Newark", FLL: "Fort Lauderdale",
   GRR: "Grand Rapids", HOU: "Houston Hobby", IAH: "Houston", ICT: "Wichita",
   IND: "Indianapolis", ISP: "Long Island", JAX: "Jacksonville", JFK: "New York JFK",
   LAS: "Las Vegas", LAX: "Los Angeles", LGA: "New York LGA", LIT: "Little Rock",
@@ -20,8 +20,8 @@ export const AIRPORTS: Record<string, string> = {
   PVD: "Providence", RDU: "Raleigh/Durham", RIC: "Richmond", RNO: "Reno",
   RSW: "Fort Myers", SAN: "San Diego",
   SAT: "San Antonio", SAV: "Savannah", SEA: "Seattle", SFO: "San Francisco",
-  SJC: "San Jose", SLC: "Salt Lake City", SMF: "Sacramento", SNA: "Orange County",
-  STL: "St. Louis", SYR: "Syracuse", TPA: "Tampa", TUL: "Tulsa", TUS: "Tucson",
+  SJC: "San Jose", SJU: "San Juan", SLC: "Salt Lake City", SMF: "Sacramento", SNA: "Orange County",
+  STL: "St. Louis", SYR: "Syracuse", TPA: "Tampa", TTN: "Trenton", TUL: "Tulsa", TUS: "Tucson",
   XNA: "NW Arkansas",
 };
 
@@ -45,9 +45,9 @@ export const SCAN_DESTINATIONS: Record<string, string[]> = {
   ORD: ["ATL","AUS","BOS","BWI","CLE","CLT","CMH","DAL","DCA","DEN","DFW","DTW","FLL","IAH","IND","LAS","LGA","MCI","MCO","MIA","MSP","BNA","PHL","PHX","PIT","RDU","RSW","SLC","STL","TPA","PBI"],
   MDW: ["ATL","AUS","BWI","CLT","DAL","DCA","DEN","DFW","DTW","FLL","IAH","LAS","LGA","MCO","MIA","BNA","PHX","RDU","RSW","SLC","STL","TPA","PBI","MCI"],
   DEN: ["ATL","AUS","BNA","BOS","BWI","CHS","CLE","CLT","CMH","COS","CVG","DAL","DCA","DFW","DSM","DTW","FLL","GRR","HOU","IAH","IND","JAX","LAS","LAX","LGA","MCI","MCO","MDW","MEM","MIA","MKE","MSP","MSY","MYR","OAK","OKC","OMA","ONT","ORD","ORF","PBI","PDX","PHL","PHX","PIT","RDU","RSW","SAN","SAT","SEA","SFO","SJC","SLC","SMF","SNA","STL","SYR","TPA","TUL","TUS","XNA"],
-  ATL: ["BDL","BOS","BUF","BWI","CLE","CLT","CMH","DCA","DEN","DFW","DTW","FLL","HOU","IAH","IND","ISP","JAX","LAS","LGA","MCO","MDW","MIA","MSP","MSY","ORD","ORF","PBI","PHL","PHX","PVD","RDU","RSW","SAN","SAV","SLC","STL","SYR","TPA"],
+  ATL: ["BDL","BOS","BUF","BWI","CLE","CLT","CMH","DCA","DEN","DFW","DTW","FLL","HOU","IAH","IND","ISP","JAX","LAS","LGA","MCO","MDW","MIA","MSP","MSY","ORD","ORF","PBI","PHL","PHX","PVD","RDU","RSW","SAN","SAV","SJU","SLC","STL","SYR","TPA"],
   LAS: ["ATL","AUS","BNA","CLE","CLT","CMH","DAL","DEN","DFW","DTW","ELP","FLL","HOU","IAH","IND","LAX","MCI","MCO","MDW","MSP","MSY","OAK","OKC","OMA","ORD","PDX","PHL","PHX","PIT","RDU","RNO" as string,"SAN","SAT","SEA","SFO","SJC","SLC","SMF","SNA","STL","TPA","TUS"].filter((c) => c.length === 3),
-  MCO: ["ATL","AUS","BDL","BNA","BOS","BUF","BWI","CHS","CLE","CLT","CMH","CVG","DCA","DEN","DFW","DSM","DTW","GRR","HOU","IAH","IND","ISP","JAX","LAS","LGA","MCI","MDW","MEM","MSP","MSY","ORD","ORF","PBI","PHL","PHX","PIT","PVD","RDU","RIC" as string,"SAN","SAT","SLC","STL","SYR","TPA"].filter((c) => c.length === 3),
+  MCO: ["ATL","AUS","BDL","BNA","BOS","BUF","BWI","CHS","CLE","CLT","CMH","CVG","DCA","DEN","DFW","DSM","DTW","GRR","HOU","IAH","IND","ISP","JAX","LAS","LGA","MCI","MDW","MEM","MSP","MSY","ORD","ORF","PBI","PHL","PHX","PIT","PVD","RDU","RIC" as string,"SAN","SAT","SJU","SLC","STL","SYR","TPA","BQN","TTN"].filter((c) => c.length === 3),
   PHX: ["ATL","AUS","BNA","CLE","CLT","CMH","DAL","DEN","DFW","DTW","ELP","HOU","IAH","IND","LAS","LAX","MCI","MCO","MDW","MSP","OKC","OMA","ORD","PDX","RDU","SAN","SAT","SEA","SFO","SLC","STL","TPA","TUS"],
 };
 
