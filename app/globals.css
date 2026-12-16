@@ -236,22 +236,19 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Panels & grouped lists ---------- */
 
+/* Sections are open on the paper (reference shell) — cards carry the
+   borders, sections carry only spacing. */
 .panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px;
-  margin-top: 24px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin-top: 28px;
 }
-.panel.flush { padding: 0; overflow: hidden; }
 
-.section-head {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 4px;
-}
-.section-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.section-count { font-size: 12.5px; font-weight: 600; color: var(--faint); }
+
+
+
 
 /* ---------- Alerts banner (top of page) ---------- */
 
@@ -316,51 +313,16 @@ button { font: inherit; color: inherit; }
   margin-top: 10px;
 }
 
-.new-watch-btn {
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: none;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-.new-watch-btn:active { background: var(--surface-2); }
 
-.book-link {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 48px;
-  margin-top: 14px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 15px;
-  font-weight: 700;
-  text-decoration: none;
-}
-.book-link:active { background: var(--surface-2); }
 
-.icon-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-.icon-btn:active { background: var(--surface-2); }
-.icon-btn:disabled { opacity: 0.5; }
-.icon-btn.spinning svg { animation: spin 0.9s linear infinite; }
+
+
+
+
+
+
+
+
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .ptr {
@@ -450,217 +412,6 @@ button { font: inherit; color: inherit; }
 .date-pill:active { background: var(--surface-2); }
 .date-pill.active:active { background: var(--accent-soft); }
 
-/* ---------- Destination rows (grouped list) ---------- */
-
-.dest-row {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  border-top: 1px solid var(--border);
-  padding: 12px 16px;
-  cursor: pointer;
-}
-.dest-row:first-child { border-top: none; }
-.dest-row:active { background: var(--surface-2); }
-
-.dest-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.dest-name { min-width: 0; }
-.dest-code { font-size: 19px; font-weight: 800; line-height: 1.1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.dest-city { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
-
-.price-block { text-align: right; flex: 0 0 auto; }
-/* Price is the hero: display-size, heaviest weight, accent ink. */
-.gw-price {
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-  color: var(--gw);
-  font-variant-numeric: tabular-nums;
-}
-.gw-seats {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--gw);
-  margin-top: 3px;
-}
-.gw-seats.low { color: var(--amber-text); }
-.gw-none { font-size: 17px; font-weight: 700; color: var(--muted); padding-top: 6px; }
-.cash-line { color: var(--muted); font-size: 12.5px; margin-top: 5px; }
-.cash-line b { color: var(--text); font-weight: 700; }
-
-.dest-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 8px;
-}
-.dest-meta .dot-sep { color: var(--faint); }
-
-.seats-pill {
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
-}
-.seats-pill.low { background: var(--amber-bg); color: var(--amber-text); }
-
-.chev { color: var(--faint); font-size: 13px; font-weight: 600; }
-
-.dest-expand {
-  border-top: 1px solid var(--border);
-  padding: 2px 16px 16px;
-}
-
-/* ---------- Flight rows ---------- */
-
-.flight { padding: 12px 16px 14px; border-top: 1px solid var(--border); }
-.flight:first-child { border-top: none; }
-.dest-expand .flight { padding-left: 0; padding-right: 0; }
-.dest-expand .flight:first-of-type { border-top: none; }
-
-/* Flight identity: mono micro-label line — route + flight number. */
-.f-ident {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.f-ident b { color: var(--text); font-weight: 800; }
-
-.flight-main { display: flex; align-items: center; gap: 10px; }
-.f-time { flex: 0 0 auto; min-width: 84px; }
-.f-time.right { text-align: right; }
-.f-time .t {
-  display: block;
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-.f-time .ap {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  color: var(--muted);
-  margin-top: 2px;
-}
-
-.f-path { flex: 1; text-align: center; min-width: 0; }
-.f-dur {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  font-weight: 700;
-}
-.f-line {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 5px 0;
-  color: var(--faint);
-}
-.f-line::before, .f-line::after {
-  content: "";
-  flex: 1;
-  border-top: 2px solid var(--border);
-  border-radius: 2px;
-}
-.f-line svg { flex: 0 0 auto; color: var(--faint); }
-.f-stops {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-weight: 800;
-  color: var(--muted);
-}
-
-/* Three-fare comparison strip: GoWild | Discount Den | Standard, side by
-   side, fare-class colors. GoWild leads at display size with its seat
-   count adjacent; the other two show price only where our data has no
-   per-class seat count (never invented). */
-.fare-strip {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr 1fr;
-  margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.fare-cell {
-  padding: 9px 12px 10px;
-  min-width: 0;
-}
-.fare-cell + .fare-cell { border-left: 1px solid var(--border); }
-.fare-cell.gw { background: var(--gw-soft); }
-.fare-cell.den { background: var(--den-soft); }
-.fare-cell.std { background: var(--std-soft); }
-.fare-label {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.fare-cell.gw .fare-label { color: var(--gw); }
-.fare-cell.den .fare-label { color: var(--den); }
-.fare-cell.std .fare-label { color: var(--std); }
-.fare-price {
-  display: block;
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  margin-top: 2px;
-}
-.fare-cell.gw .fare-price { font-size: 28px; line-height: 1.05; color: var(--gw); }
-.fare-price.none { font-size: 14px; font-weight: 700; color: var(--muted); padding-top: 5px; }
-.fare-sub {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-top: 3px;
-}
-.fare-cell.gw .fare-sub { color: var(--gw); }
-.fare-sub.low { color: var(--amber-text); }
-
 /* ---------- Fare alerts panel ---------- */
 
 .alerts-head { display: flex; align-items: center; gap: 10px; }
@@ -698,18 +449,8 @@ button { font: inherit; color: inherit; }
 }
 .err .retry-btn { margin-top: 8px; }
 
-.empty {
-  text-align: center;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.55;
-  padding: 36px 24px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  margin-top: 24px;
-}
-.empty .big { font-size: 17px; font-weight: 700; color: var(--text); display: block; margin-bottom: 4px; }
+
+
 
 .foot-note {
   color: var(--faint);
@@ -722,13 +463,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Skeletons (flat pulse, no shimmer) ---------- */
 
-.skeleton {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px;
-  margin-top: 24px;
-}
+
 .sk {
   border-radius: 6px;
   background: var(--surface-2);
@@ -914,28 +649,9 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 }
 .filter-group-lbl:first-child { margin-top: 0; }
 
-.segmented {
-  display: flex;
-  background: var(--surface-2);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 3px;
-}
-.segmented button {
-  flex: 1;
-  min-height: 38px;
-  border: none;
-  background: none;
-  border-radius: 6px;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--muted);
-  cursor: pointer;
-}
-.segmented button.active {
-  background: var(--surface);
-  color: var(--text);
-}
+
+
+
 
 /* ---------- Calendar ---------- */
 
@@ -992,41 +708,22 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 
 /* ---------- Watches ---------- */
 
-.watch-item {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 14px 0;
-  border-top: 1px solid var(--border);
-}
-.watch-item:first-of-type { border-top: none; }
-.watch-item .w-main { flex: 1; min-width: 0; cursor: pointer; }
-.watch-item .w-route { font-size: 16px; font-weight: 700; }
-.watch-item .w-sub { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
-.watch-item .w-rules { font-size: 12.5px; color: var(--faint); margin-top: 1px; }
-.watch-item .w-price {
-  font-size: 15px; font-weight: 700; color: var(--gw);
-  flex: 0 0 auto;
-  padding-top: 2px;
-  font-variant-numeric: tabular-nums;
-}
-.watch-del {
-  width: 44px; height: 44px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--red);
-  font-size: 16px;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-.watch-del:active { background: var(--red-bg); }
 
-.w-status { font-size: 13px; margin-top: 5px; font-weight: 600; color: var(--muted); }
-.w-status.hit { color: var(--gw); font-weight: 700; }
-.w-status.checking { color: var(--faint); font-weight: 400; }
-.w-status.past { color: var(--faint); font-weight: 400; }
 
-.watch-book { margin-top: 10px; }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .watch-warn {
   background: var(--amber-bg);
   color: var(--amber-text);
@@ -1038,8 +735,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   margin-bottom: 6px;
 }
 
-.watch-save-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
-.watch-save-row .btn-primary { margin-top: 0; flex: 1; }
+
+
 
 /* ---------- Results head (reference: statement line + mono sub-line) ---------- */
 
@@ -1613,6 +1310,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   margin-top: 8px;
 }
 .dest-card-city { color: var(--muted); font-size: 13.5px; }
+.gw-none { font-size: 17px; font-weight: 700; color: var(--muted); padding-top: 6px; }
 .dest-card-fare {
   display: flex;
   align-items: flex-end;

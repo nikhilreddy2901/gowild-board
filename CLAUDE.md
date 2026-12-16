@@ -75,31 +75,60 @@ on previews — expected, not a bug.
 
 ## UI
 
-FlyGoWild-style language by owner's request: price-hero cards, three-fare
-strip (GoWild green / Discount Den blue / Standard orange), hot-orange
-CTA, paper background, mono micro-labels, hunt-voice copy ("Your
-traps", "+ Set a trap"). Palette tokens are in `app/globals.css` for
-light and dark. Keep the owner's rules visible in defaults: nonstop,
-depart after 8:30 AM, $50 default watch cap.
+The UI/UX is a clone of flygowild.com's design system (see "DONE:
+exact FlyGoWild UI/UX clone" below): Inter + Barlow Condensed type,
+sticky blurred header, flight cards / alert cards / everywhere cards
+in the reference anatomy, fare-class colours (GoWild green / Discount
+Den blue / Standard orange-red), hot-orange CTA, paper background, mono
+micro-labels, hunt-voice copy ("Your traps", "+ Set a trap"). Palette
+tokens are in `app/globals.css` for light and dark. Keep the owner's
+rules visible in defaults: nonstop, depart after 8:30 AM, $50 default
+watch cap.
 
-## PENDING: exact FlyGoWild UI/UX clone
+## DONE: exact FlyGoWild UI/UX clone (Dec 16, 2026)
 
-Status as of Dec 16, 2026: **colours and copy register are already
-matched** — the palette was extracted from flygowild.com's CSS and the
-tokens live in `app/globals.css` (light and dark); the hunt-voice copy
-("Your traps", "+ Set a trap", price-hero cards, three-fare strip) is in
-place. That part is DONE — do not redo it.
+Status: **complete** — layout and UX were rebuilt screen by screen
+against flygowild.com's public pages and its compiled CSS (the logged-in
+app itself is account-gated; its components are fully specified by the
+public CSS and the sample cards on the marketing pages). What was
+matched:
 
-**What remains (owner will direct this later, with Claude, against this
-repo):** matching flygowild.com's UI and UX *exactly* — not just the
-look, but the layout, card anatomy, spacing, interaction patterns, and
-user flows — using flygowild.com itself as the reference. Compare
-screen by screen: home/search flow, results presentation, calendar,
-filters, and every state (loading, empty, error) against the reference
-and close the gaps until the two are indistinguishable in structure and
-behavior.
+- **Type system**: Inter (UI + the price/time display face) and Barlow
+  Condensed (wordmark), via `next/font` in `app/layout.tsx`; system
+  mono stack — the same three roles as the reference.
+- **Shell**: sticky blurred header with hairline + gradient accent
+  rule, wordmark left, live-source status and a bordered icon button
+  right; open sections on the paper (no boxed panels — cards carry the
+  borders).
+- **Flight card, class for class**: head (option tag pill + mono date
+  left, headline fare right — 30px price coloured by fare class, mono
+  class label, "Seats: N" small), route row (big times, path track with
+  end dots and plane, mono stops label), statbar (mono stats: duration,
+  stops with status dot, arrival date; actions: Details chevron,
+  bell, accent Book), expandable details with the fare breakdown
+  (GoWild / Discount Den / Standard cells) and segment breakdown.
+- **Traps are their alert-cards**: date tag + status chip
+  (Matched / Watching / Unverified / Check failed), headline fare (hit
+  price in GoWild green, otherwise the trap cap), rule chips, big-code
+  route row, statbar with status line + Book/Delete.
+- **Board destinations are their everywhere-cards**: mono top line,
+  huge destination code, headline fare block, mono meta line, in-place
+  expansion.
+- **Controls**: sort and filter chips use their pill treatment (accent
+  fill when active); results heads are a statement line with a mono
+  sub-line; loading skeletons take the flight-card shape; empty states
+  use their filtered-empty card shell.
 
-Hard constraints while doing it:
+Known gaps vs the reference, all data-bound (not design-bound): our
+Frontier feed has GoWild seat counts only, so Discount Den / Standard
+detail cells show no per-class seat count ("At this price: N" on the
+reference); per-leg segment rows are impossible — Frontier gives us one
+itinerary record per flight, so the segment breakdown shows a single
+row with the combined flight numbers; their search/calendar internals
+sit behind an account, so those flows mirror the public structure and
+the shared component language rather than a pixel trace.
+
+Hard constraints that were kept while doing it:
 
 - Keep ALL existing functionality intact: instant-first loading
   (banked-cache paint + background refresh), watches/"traps", push
