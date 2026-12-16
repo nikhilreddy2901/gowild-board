@@ -40,13 +40,13 @@ function png(size, pixels) {
   ]);
 }
 
-// Draw: Frontier pine (#00674F — the app's single accent) rounded tile with a
-// white top-view plane glyph. One color family only: the icon must match the
-// app it opens (design review §4.5).
+// Draw: near-black tile (#0A0A0A — the app's dark-first background) with a
+// hot-orange top-view plane glyph (#FF5A1F — the CTA accent). The icon must
+// match the app it opens.
 function draw(size, maskable) {
   const px = Buffer.alloc(size * size * 4);
-  const bg = [0, 103, 79];      // #00674F Frontier pine
-  const white = [255, 255, 255];
+  const bg = [10, 10, 10];        // #0A0A0A near-black
+  const white = [255, 90, 31];    // #FF5A1F hot orange
   const pad = maskable ? size * 0.16 : size * 0.06;
   const r = size * 0.18;
   const inRoundRect = (x, y) => {

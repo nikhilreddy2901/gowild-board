@@ -24,7 +24,7 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "GoWild",
   },
   icons: {
@@ -37,10 +37,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F4EFE5" },
-    { media: "(prefers-color-scheme: dark)", color: "#0B0D0E" },
-  ],
+  // Dark-first: the app renders the near-black system in every scheme.
+  themeColor: "#0A0A0A",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

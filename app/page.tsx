@@ -1024,7 +1024,8 @@ export default function Home() {
       <header className="app-header">
         <div className="brand-text">
           <span className="brand-wordmark">
-            GoWild<span className="brand-slash">/</span>Board
+            <span className="brand-line-1">GoWild</span>
+            <span className="brand-line-2">Board</span>
           </span>
           <span className="brand-sub">Quit searching. Start hunting.</span>
         </div>
@@ -1078,7 +1079,7 @@ export default function Home() {
                 : "Set one and close the app"}
             </span>
           </div>
-          <button type="button" className="book-button" onClick={openNewWatch}>
+          <button type="button" className="btn-cta" onClick={openNewWatch}>
             + Set a trap
           </button>
         </div>

@@ -3,87 +3,54 @@
    controls). Palette + fare treatment: FlyGoWild's, extracted verbatim
    (see the theme block below). */
 
-/* Theme: FlyGoWild's palette, extracted from flygowild.com's CSS
-   (Dec 16, 2026) and applied apples-to-apples — same hexes, same fare
-   treatment: brand/CTA = hot orange, GoWild = green, Discount Den =
-   blue, Standard = orange-red, warm paper light / near-black cockpit
-   dark. Calendar tints are color-mix derivations of their green on
-   their paper/ink, everything else is a verbatim hex. */
+/* Theme: FlyGoWild's RENDERED public face (verified in a live browser
+   side-by-side, Dec 16, 2026) — the public site is DARK-FIRST: near-black
+   background, cream text, thin dark cards, solid orange CTAs with black
+   text, green GoWild prices/seats. The first clone pass matched their
+   compiled-CSS light "paper" scheme and failed visual parity; this token
+   set is the dark system promoted to the default (and only) scheme.
+   Calendar tints are color-mix derivations of the green on the black. */
 :root {
-  --bg: #F4EFE5;
-  --surface: #FAF7F0;
-  --surface-2: #FFFDF8;
-  --text: #221F19;
-  --muted: #625C51;
-  --faint: #9A9385;
-  --border: #DDD6C6;
-  --accent: #E84D10;
-  --accent-fill: #E84D10;
-  --on-accent: #FFFDF8;
-  --accent-soft: rgba(232, 77, 16, 0.1);
-  --gw: #157F48;
-  --gw-soft: rgba(21, 127, 72, 0.08);
-  --den: #2273C2;
-  --den-soft: rgba(34, 115, 194, 0.08);
-  --std: #C94718;
-  --std-soft: rgba(201, 71, 24, 0.08);
+  --bg: #0A0A0A;
+  --surface: #101010;
+  --surface-2: #171717;
+  --text: #F2EEE3;
+  --muted: #A8A296;
+  --faint: #6E6A5F;
+  --border: #232323;
+  --accent: #FF5A1F;
+  --accent-fill: #FF5A1F;
+  --on-accent: #0A0A0A;
+  --accent-soft: rgba(255, 90, 31, 0.13);
+  --gw: #4DD28A;
+  --gw-soft: rgba(77, 210, 138, 0.09);
+  --den: #5AB8FF;
+  --den-soft: rgba(90, 184, 255, 0.1);
+  --std: #FF5A1F;
+  --std-soft: rgba(255, 90, 31, 0.1);
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --font-ui: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-display: var(--font-barlow), "Arial Narrow", "Roboto Condensed", Impact, sans-serif;
-  --line-bright: #C6BBA2;
-  --overlay-rgb: 34, 31, 25;
-  --shadow-rgb: 34, 31, 25;
-  --amber-text: #B35A00;
-  --amber-bg: rgba(179, 90, 0, 0.12);
-  --red: #CF2440;
-  --red-bg: rgba(207, 36, 64, 0.08);
-  --cal-1-bg: #157F48;
-  --cal-1-text: #FFFDF8;
-  --cal-2-bg: color-mix(in srgb, #157F48 34%, #F4EFE5);
-  --cal-2-text: #221F19;
-  --cal-3-bg: color-mix(in srgb, #157F48 18%, #F4EFE5);
-  --cal-3-text: #221F19;
-  --cal-4-bg: color-mix(in srgb, #157F48 9%, #F4EFE5);
-  --cal-4-text: #157F48;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0B0D0E;
-    --surface: #111416;
-    --surface-2: #171B1E;
-    --text: #EBE7DF;
-    --muted: #969089;
-    --faint: #5B554D;
-    --border: #24292D;
-    --accent: #FF5B1F;
-    --accent-fill: #FF5B1F;
-    --on-accent: #14100C;
-    --accent-soft: rgba(255, 91, 31, 0.12);
-    --gw: #4DD28A;
-    --gw-soft: rgba(77, 210, 138, 0.08);
-    --den: #5AB8FF;
-    --den-soft: rgba(90, 184, 255, 0.1);
-    --std: #FF5B1F;
-    --std-soft: rgba(255, 91, 31, 0.1);
-    --amber-text: #FF8A3D;
-    --amber-bg: rgba(255, 138, 61, 0.14);
-    --red: #FF4D6A;
-    --red-bg: rgba(255, 77, 106, 0.1);
-    --cal-1-bg: #4DD28A;
-    --cal-1-text: #14100C;
-    --cal-2-bg: color-mix(in srgb, #4DD28A 38%, #0B0D0E);
-    --cal-2-text: #EBE7DF;
-    --cal-3-bg: color-mix(in srgb, #4DD28A 22%, #0B0D0E);
-    --cal-3-text: #EBE7DF;
-    --cal-4-bg: color-mix(in srgb, #4DD28A 12%, #0B0D0E);
-    --cal-4-text: #4DD28A;
-    --line-bright: #394046;
-    --overlay-rgb: 235, 231, 223;
-    --shadow-rgb: 0, 0, 0;
-    color-scheme: dark;
-  }
+  --line-bright: #383838;
+  --overlay-rgb: 242, 238, 227;
+  --shadow-rgb: 0, 0, 0;
+  --accent-rgb: 255, 90, 31;
+  --gw-rgb: 77, 210, 138;
+  --den-rgb: 90, 184, 255;
+  --header-rgb: 12, 12, 12;
+  --amber-text: #FF8A3D;
+  --amber-bg: rgba(255, 138, 61, 0.14);
+  --red: #FF4D6A;
+  --red-bg: rgba(255, 77, 106, 0.1);
+  --cal-1-bg: #4DD28A;
+  --cal-1-text: #0A0A0A;
+  --cal-2-bg: color-mix(in srgb, #4DD28A 38%, #0A0A0A);
+  --cal-2-text: #F2EEE3;
+  --cal-3-bg: color-mix(in srgb, #4DD28A 22%, #0A0A0A);
+  --cal-3-text: #F2EEE3;
+  --cal-4-bg: color-mix(in srgb, #4DD28A 12%, #0A0A0A);
+  --cal-4-text: #4DD28A;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -112,7 +79,7 @@ html, body {
 }
 
 main {
-  max-width: 560px;
+  max-width: 880px;
   margin: 0 auto;
   padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 32px);
 }
@@ -131,14 +98,9 @@ button { font: inherit; color: inherit; }
   margin: 0 -16px;
   padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
   border-bottom: 1px solid rgba(var(--overlay-rgb), 0.09);
-  background: linear-gradient(180deg, rgba(250, 247, 240, 0.94), rgba(244, 239, 229, 0.86));
+  background: linear-gradient(180deg, rgba(var(--header-rgb), 0.94), rgba(var(--header-rgb), 0.86));
   -webkit-backdrop-filter: blur(22px);
   backdrop-filter: blur(22px);
-}
-@media (prefers-color-scheme: dark) {
-  .app-header {
-    background: linear-gradient(180deg, rgba(23, 27, 30, 0.94), rgba(11, 13, 14, 0.86));
-  }
 }
 .app-header::after {
   content: "";
@@ -148,25 +110,31 @@ button { font: inherit; color: inherit; }
   bottom: -1px;
   height: 1px;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(232, 77, 16, 0.68), rgba(21, 127, 72, 0.28), transparent);
-}
-@media (prefers-color-scheme: dark) {
-  .app-header::after {
-    background: linear-gradient(90deg, transparent, rgba(255, 91, 31, 0.68), rgba(77, 210, 138, 0.28), transparent);
-  }
+  background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.68), rgba(var(--gw-rgb), 0.28), transparent);
 }
 
-.brand-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.brand-text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+/* Stacked condensed wordmark, like the reference's. */
 .brand-wordmark {
+  display: grid;
+  gap: 1px;
   font-family: var(--font-display);
-  font-size: clamp(21px, 5.6vw, 25px);
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  line-height: 1;
+  text-transform: uppercase;
+  line-height: 0.88;
   color: var(--text);
   white-space: nowrap;
 }
-.brand-wordmark .brand-slash { color: var(--accent); }
+.brand-wordmark .brand-line-1 {
+  font-size: clamp(23px, 6vw, 27px);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+}
+.brand-wordmark .brand-line-2 {
+  font-size: clamp(12px, 3.2vw, 14px);
+  font-weight: 700;
+  letter-spacing: 0.52em;
+  color: var(--accent);
+}
 .brand-sub {
   color: var(--muted);
   font-size: 12px;
@@ -274,6 +242,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Buttons ---------- */
 
+/* Primary CTA — the reference's: solid orange rectangle, black text. */
 .btn-primary {
   display: flex;
   align-items: center;
@@ -282,15 +251,57 @@ button { font: inherit; color: inherit; }
   min-height: 52px;
   margin-top: 14px;
   border: none;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--accent-fill);
   color: var(--on-accent);
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .btn-primary:active { filter: brightness(0.94); }
 .btn-primary:disabled { opacity: 0.55; cursor: default; }
+
+/* Inline solid-orange CTA (e.g. "+ Set a trap" in a section head). */
+.btn-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 4px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  flex: 0 0 auto;
+  text-decoration: none;
+}
+.btn-cta:active { filter: brightness(0.94); }
+
+/* Book as a TEXT LINK in flight cards (the reference's treatment). */
+.book-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 6px;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.book-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.book-link:active { filter: brightness(1.15); }
 
 .alert-btn {
   display: inline-flex; align-items: center; gap: 6px;
@@ -415,7 +426,14 @@ button { font: inherit; color: inherit; }
 /* ---------- Fare alerts panel ---------- */
 
 .alerts-head { display: flex; align-items: center; gap: 10px; }
-.alerts-head h2 { font-size: 15px; font-weight: 700; margin: 0; }
+.alerts-head h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  margin: 0;
+}
 .alerts-body { color: var(--muted); font-size: 13.5px; line-height: 1.55; margin-top: 10px; }
 .alerts-body b { color: var(--text); }
 
@@ -550,7 +568,7 @@ button { font: inherit; color: inherit; }
 
 .sheet-backdrop {
   position: fixed; inset: 0;
-  background: rgba(5, 12, 8, 0.45);
+  background: rgba(0, 0, 0, 0.62);
   z-index: 40;
   display: flex; align-items: flex-end; justify-content: center;
 }
@@ -563,12 +581,19 @@ button { font: inherit; color: inherit; }
   border-radius: 16px 16px 0 0;
   padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
   display: flex; flex-direction: column;
-  box-shadow: 0 -8px 30px rgba(10, 20, 15, 0.18);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.5);
   animation: sheet-up 0.22s ease-out;
 }
 @keyframes sheet-up { from { transform: translateY(30px); opacity: 0.6; } to { transform: none; opacity: 1; } }
 .sheet-grip { width: 40px; height: 5px; border-radius: 99px; background: var(--border); margin: 2px auto 12px; }
-.sheet h3 { margin: 0 0 10px; font-size: 17px; font-weight: 700; }
+.sheet h3 {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
 .sheet-search {
   width: 100%;
   min-height: 48px;
@@ -640,7 +665,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   white-space: nowrap;
   transition: border-color 0.16s, background 0.16s, color 0.16s;
 }
-.fchip.active { background: var(--accent); border-color: var(--accent); color: var(--surface-2); }
+.fchip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .fchip:active { background: rgba(var(--overlay-rgb), 0.09); }
 .fchip.active:active { background: var(--accent); }
 .filter-group-lbl {
@@ -659,7 +684,14 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 10px;
 }
-.cal-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.cal-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
 .cal-nav {
   width: 40px; height: 40px;
   border-radius: 8px;
@@ -746,13 +778,19 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   margin: 22px 0 14px;
 }
 .results-head .rh-main { min-width: 0; }
+/* Section heads are display type: Barlow Condensed, uppercase, large —
+   the reference's headline voice. */
 .results-head p {
   margin: 0 0 5px;
-  font-size: 16px;
-  font-weight: 750;
+  font-family: var(--font-display);
+  font-size: clamp(27px, 6.4vw, 34px);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.02;
+  text-transform: uppercase;
   color: var(--text);
 }
-.results-head p strong { color: var(--accent); font-weight: 750; }
+.results-head p strong { color: var(--accent); font-weight: 700; }
 .results-head .rh-sub {
   display: block;
   font-family: var(--font-mono);
@@ -793,7 +831,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 .sort-pills button.active {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--surface-2);
+  color: var(--on-accent);
 }
 
 /* ---------- Status chip (reference) ---------- */
@@ -812,14 +850,9 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   color: var(--muted);
   white-space: nowrap;
 }
-.status-chip-good { border-color: rgba(21, 127, 72, 0.35); color: var(--gw); }
-.status-chip-warn { border-color: rgba(179, 90, 0, 0.35); color: var(--amber-text); }
-.status-chip-bad { border-color: rgba(207, 36, 64, 0.35); color: var(--red); }
-@media (prefers-color-scheme: dark) {
-  .status-chip-good { border-color: rgba(77, 210, 138, 0.35); }
-  .status-chip-warn { border-color: rgba(255, 138, 61, 0.35); }
-  .status-chip-bad { border-color: rgba(255, 77, 106, 0.35); }
-}
+.status-chip-good { border-color: rgba(var(--gw-rgb), 0.35); color: var(--gw); }
+.status-chip-warn { border-color: rgba(255, 138, 61, 0.35); color: var(--amber-text); }
+.status-chip-bad { border-color: rgba(255, 77, 106, 0.35); color: var(--red); }
 
 /* =====================================================================
    Flight card — the reference card anatomy, class for class:
@@ -839,11 +872,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
 }
 .flight-card.is-expanded {
-  border-color: rgba(232, 77, 16, 0.34);
+  border-color: rgba(var(--accent-rgb), 0.34);
   box-shadow: 0 18px 54px rgba(var(--shadow-rgb), 0.16);
-}
-@media (prefers-color-scheme: dark) {
-  .flight-card.is-expanded { border-color: rgba(255, 91, 31, 0.34); }
 }
 
 .flight-card-head {
@@ -857,8 +887,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 .flight-option-tag {
   justify-self: start;
   white-space: nowrap;
-  border: 1px solid rgba(232, 77, 16, 0.4);
-  background: rgba(232, 77, 16, 0.1);
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
   font-family: var(--font-mono);
   letter-spacing: 0.08em;
@@ -1057,6 +1087,10 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   min-width: 72px;
   padding-inline: 12px;
   font-size: 14px;
+  border-radius: 4px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .book-button:active { filter: brightness(0.94); }
 
@@ -1078,13 +1112,9 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   padding: 13px 14px;
   align-content: start;
 }
-.fare-detail-gowild { border-color: rgba(21, 127, 72, 0.38); background: rgba(21, 127, 72, 0.055); }
-.fare-detail-discount-den { border-color: rgba(34, 115, 194, 0.34); }
+.fare-detail-gowild { border-color: rgba(var(--gw-rgb), 0.38); background: rgba(var(--gw-rgb), 0.055); }
+.fare-detail-discount-den { border-color: rgba(var(--den-rgb), 0.34); }
 .fare-detail-standard { border-color: rgba(var(--overlay-rgb), 0.18); }
-@media (prefers-color-scheme: dark) {
-  .fare-detail-gowild { border-color: rgba(77, 210, 138, 0.38); background: rgba(77, 210, 138, 0.055); }
-  .fare-detail-discount-den { border-color: rgba(90, 184, 255, 0.34); }
-}
 .fare-detail span {
   color: var(--muted);
   font-family: var(--font-mono);
@@ -1161,11 +1191,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   transition: border-color 0.18s, box-shadow 0.18s;
 }
 .alert-card-hot {
-  border-color: rgba(21, 127, 72, 0.45);
+  border-color: rgba(var(--gw-rgb), 0.45);
   box-shadow: 0 18px 54px rgba(var(--shadow-rgb), 0.14);
-}
-@media (prefers-color-scheme: dark) {
-  .alert-card-hot { border-color: rgba(77, 210, 138, 0.45); }
 }
 .alert-card-head {
   display: flex;
@@ -1176,8 +1203,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 }
 .alert-card-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .alert-date-tag {
-  border: 1px solid rgba(232, 77, 16, 0.4);
-  background: rgba(232, 77, 16, 0.1);
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
   font-family: var(--font-mono);
   letter-spacing: 0.08em;
@@ -1227,8 +1254,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   white-space: nowrap;
 }
 .alert-chip-seats {
-  border-color: rgba(232, 77, 16, 0.4);
-  background: rgba(232, 77, 16, 0.1);
+  border-color: rgba(var(--accent-rgb), 0.4);
+  background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
 }
 .alert-route { padding-top: 4px; cursor: pointer; }
@@ -1276,11 +1303,8 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
 }
 .dest-card.open {
-  border-color: rgba(232, 77, 16, 0.4);
+  border-color: rgba(var(--accent-rgb), 0.4);
   box-shadow: 0 18px 54px rgba(var(--shadow-rgb), 0.14);
-}
-@media (prefers-color-scheme: dark) {
-  .dest-card.open { border-color: rgba(255, 91, 31, 0.4); }
 }
 .dest-card-main {
   display: grid;
