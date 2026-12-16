@@ -145,3 +145,82 @@ export function stopsSentence(f: FlightFare): string {
   if (t) return /nonstop/i.test(t) ? "Nonstop." : `${t}.`;
   return f.stops === 0 ? "Nonstop." : `${f.stops} stop${f.stops === 1 ? "" : "s"}.`;
 }
+
+/* ---------------- Sports helpers ---------------- */
+
+/** Venue city (lowercased) → candidate places (airport or metro codes)
+ *  for game-day flight searches. Stadium suburbs map to their metro. */
+const CITY_PLACES: Record<string, string[]> = {
+  chicago: ["CHI"], dallas: ["DFX"], "fort worth": ["DFX"], arlington: ["DFX"],
+  "new york": ["NYC"], "east rutherford": ["NYC"], brooklyn: ["NYC"],
+  "los angeles": ["QLA"], inglewood: ["QLA"],
+  "san francisco": ["BAY"], "santa clara": ["BAY"], oakland: ["BAY"], "san jose": ["BAY"],
+  miami: ["SFL"], "miami gardens": ["SFL"], "fort lauderdale": ["SFL"],
+  washington: ["WAS"], landover: ["WAS"], baltimore: ["WAS"],
+  houston: ["HTX"], atlanta: ["ATL"], denver: ["DEN"], phoenix: ["PHX"], glendale: ["PHX"],
+  "las vegas": ["LAS"], paradise: ["LAS"], orlando: ["MCO"], boston: ["BOS"], foxborough: ["BOS"],
+  seattle: ["SEA"], detroit: ["DTW"], minneapolis: ["MSP"], philadelphia: ["PHL"],
+  pittsburgh: ["PIT"], cleveland: ["CLE"], cincinnati: ["CVG"], indianapolis: ["IND"],
+  "kansas city": ["MCI"], "st. louis": ["STL"], nashville: ["BNA"], charlotte: ["CLT"],
+  tampa: ["TPA"], jacksonville: ["JAX"], "new orleans": ["MSY"], "salt lake city": ["SLC"],
+  portland: ["PDX"], sacramento: ["SMF"], "san diego": ["SAN"], "san antonio": ["SAT"],
+  austin: ["AUS"], columbus: ["CMH"], milwaukee: ["MKE"], buffalo: ["BUF"], "orchard park": ["BUF"],
+  "oklahoma city": ["OKC"], memphis: ["MEM"], "raleigh": ["RDU"], durham: ["RDU"],
+  hartford: ["BDL"], providence: ["PVD"], norfolk: ["ORF"], richmond: ["RIC"],
+  "grand rapids": ["GRR"], "des moines": ["DSM"], wichita: ["ICT"], tulsa: ["TUL"],
+  omaha: ["OMA"], "el paso": ["ELP"], tucson: ["TUS"], albuquerque: ["ABQ"], reno: ["RNO"],
+  "colorado springs": ["COS"], charleston: ["CHS"], savannah: ["SAV"], "myrtle beach": ["MYR"],
+  "fort myers": ["RSW"], "west palm beach": ["PBI"], syracuse: ["SYR"], "little rock": ["LIT"],
+  fayetteville: ["XNA"],
+};
+
+export function gamePlaces(city: string): string[] {
+  return CITY_PLACES[city.trim().toLowerCase()] ?? [];
+}
+
+const EASTERN = "America/New_York";
+const CENTRAL = "America/Chicago";
+const MOUNTAIN = "America/Denver";
+const PACIFIC = "America/Los_Angeles";
+const PLACE_TZ: Record<string, string> = {
+  NYC: EASTERN, WAS: EASTERN, SFL: EASTERN, ATL: EASTERN, BOS: EASTERN, PHL: EASTERN,
+  PIT: EASTERN, CLE: EASTERN, CVG: EASTERN, IND: EASTERN, CLT: EASTERN, TPA: EASTERN,
+  JAX: EASTERN, ORF: EASTERN, RIC: EASTERN, PVD: EASTERN, BDL: EASTERN, BUF: EASTERN,
+  RSW: EASTERN, PBI: EASTERN, CHS: EASTERN, SAV: EASTERN, MYR: EASTERN, SYR: EASTERN,
+  DTW: EASTERN, GRR: EASTERN, RDU: EASTERN, MIA: EASTERN, MCO: EASTERN, FLL: EASTERN,
+  CHI: CENTRAL, DFX: CENTRAL, HTX: CENTRAL, MSP: CENTRAL, MCI: CENTRAL, STL: CENTRAL,
+  BNA: CENTRAL, MEM: CENTRAL, OKC: CENTRAL, TUL: CENTRAL, ICT: CENTRAL, DSM: CENTRAL,
+  OMA: CENTRAL, LIT: CENTRAL, SAT: CENTRAL, AUS: CENTRAL, MSY: CENTRAL, XNA: CENTRAL,
+  MKE: CENTRAL, DFW: CENTRAL, DAL: CENTRAL, ORD: CENTRAL, MDW: CENTRAL, IAH: CENTRAL, HOU: CENTRAL,
+  DEN: MOUNTAIN, SLC: MOUNTAIN, COS: MOUNTAIN, ABQ: MOUNTAIN, ELP: MOUNTAIN,
+  PHX: "America/Phoenix", TUS: "America/Phoenix",
+  QLA: PACIFIC, BAY: PACIFIC, SEA: PACIFIC, PDX: PACIFIC, SAN: PACIFIC, SMF: PACIFIC,
+  RNO: PACIFIC, LAS: PACIFIC, LAX: PACIFIC, ONT: PACIFIC, SNA: PACIFIC, SFO: PACIFIC,
+  OAK: PACIFIC, SJC: PACIFIC,
+};
+
+/** IANA timezone for an airport/metro code (defaults to Central). */
+export function tzForPlace(code: string): string {
+  return PLACE_TZ[code] ?? CENTRAL;
+}
+
+/** Local date (YYYY-MM-DD) + minutes-after-midnight of an instant in a timezone. */
+export function zonedDateMinutes(iso: string, tz: string): { date: string; minutes: number } | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  const hour = parseInt(get("hour"), 10) % 24;
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: hour * 60 + parseInt(get("minute"), 10),
+  };
+}

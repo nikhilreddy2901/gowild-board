@@ -5,10 +5,11 @@ import { METROS, expandPlace, isMetro } from "@/lib/airports";
 import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
-  McLeg, RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
+  GameInfo, McLeg, RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
 } from "./types";
 import {
-  clockTime, durationMinutes, fmtDate, moneyWhole, placeCityLine, prettyDate, sourceShort, timeToMinutes,
+  clockTime, durationMinutes, fmtDate, fmtMinutes, gamePlaces, moneyWhole, placeCityLine, prettyDate,
+  sourceShort, timeToMinutes, tzForPlace, zonedDateMinutes,
 } from "./helpers";
 import {
   AlertsBanner, AirportPicker, BellIcon, CalendarPanel, DayTripCombo, DestCard, FlightCard, NotifyPanel,
@@ -23,6 +24,7 @@ const VIEW_MODES: { key: ViewMode; label: string }[] = [
   { key: "routefinder", label: "Route Finder" },
   { key: "calendar", label: "Calendar" },
   { key: "multicity", label: "Multi-City" },
+  { key: "sports", label: "Sports" },
 ];
 
 const ALL_FARE_CLASSES: FareClass[] = ["standard", "den", "gowild"];
@@ -82,6 +84,18 @@ export default function Home() {
   const [mcLegIndex, setMcLegIndex] = useState(0);
   const [mcResults, setMcResults] = useState<(RouteData | null)[] | null>(null);
   const [mcLoading, setMcLoading] = useState(false);
+  /* Sports state */
+  const [league, setLeague] = useState("nba");
+  const [games, setGames] = useState<GameInfo[] | null>(null);
+  const [gamesLoading, setGamesLoading] = useState(false);
+  const [gamesError, setGamesError] = useState<string | null>(null);
+  const [selectedGame, setSelectedGame] = useState<GameInfo | null>(null);
+  const [gameFlights, setGameFlights] = useState<{
+    tipDate: string;
+    list: { f: TaggedFlight; atVenue: number; before: number }[];
+  } | null>(null);
+  const [gameLoading, setGameLoading] = useState(false);
+  const [gameNote, setGameNote] = useState<string | null>(null);
   const [alertDraft, setAlertDraft] = useState<WatchDraft | null>(null);
   const [alertError, setAlertError] = useState<string | null>(null);
   const [newDraft, setNewDraft] = useState<WatchDraft | null>(null);
@@ -684,6 +698,81 @@ export default function Home() {
     void loadDayTrip(origin, destination, date);
   }, [restored, viewMode, origin, destination, date, loadDayTrip]);
 
+  // Sports: load the day's schedule when the mode/league/date changes.
+  useEffect(() => {
+    if (viewMode !== "sports") return;
+    let cancelled = false;
+    setGamesLoading(true);
+    setGamesError(null);
+    setSelectedGame(null);
+    setGameFlights(null);
+    setGameNote(null);
+    fetch(`/api/games?league=${league}&date=${date}`)
+      .then((r) => r.json())
+      .then((j: { source?: string; games?: GameInfo[] }) => {
+        if (cancelled) return;
+        if (j.source === "error") {
+          setGamesError("Couldn't load the schedule right now — try again in a bit.");
+          setGames([]);
+        } else {
+          setGames(j.games ?? []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGamesError("Couldn't load the schedule right now — try again in a bit.");
+          setGames([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setGamesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, league, date]);
+
+  /** Sports: find flights from the origin place that land at the
+   *  game's city with at least a 45-minute venue transfer before
+   *  tip-off (venue-local times throughout). Serial per place. */
+  const selectGame = async (g: GameInfo) => {
+    setSelectedGame(g);
+    setGameFlights(null);
+    setGameNote(null);
+    setGameLoading(true);
+    const places = gamePlaces(g.city);
+    if (places.length === 0) {
+      setGameNote("No Frontier airport in our list serves that venue's city yet.");
+      setGameLoading(false);
+      return;
+    }
+    const tip = zonedDateMinutes(g.startISO, tzForPlace(places[0]));
+    if (!tip) {
+      setGameLoading(false);
+      return;
+    }
+    const list: { f: TaggedFlight; atVenue: number; before: number }[] = [];
+    for (const place of places) {
+      try {
+        const rd = await fetchRoutePlace(origin, place, tip.date);
+        for (const f of rd.flights) {
+          if (!flightPasses(f)) continue;
+          if (f.arriveISO.slice(0, 10) !== tip.date) continue;
+          const arr = timeToMinutes(f.arriveISO, f.arriveTime);
+          if (arr == null) continue;
+          const atVenue = arr + 45;
+          if (atVenue > tip.minutes) continue;
+          list.push({ f, atVenue, before: tip.minutes - atVenue });
+        }
+      } catch {
+        /* try the next candidate place */
+      }
+    }
+    list.sort((a, b) => (a.f.goWild ?? Infinity) - (b.f.goWild ?? Infinity));
+    setGameFlights({ tipDate: tip.date, list });
+    setGameLoading(false);
+  };
+
   // Seed the Multi-City chain from the current search the first time
   // the mode is opened.
   useEffect(() => {
@@ -1186,7 +1275,7 @@ export default function Home() {
           ))}
         </div>
 
-        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper") && (
+        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper" || viewMode === "sports") && (
         <div style={{ marginTop: 16 }}>
           <div className="date-row">
             {days.map((d) => (
@@ -1658,6 +1747,104 @@ export default function Home() {
                   </>
                 );
               })()}
+            </>
+          )}
+        </>
+      )}
+
+      {/* ---------- Sports mode ---------- */}
+      {viewMode === "sports" && (
+        <>
+          <div className="league-row" role="tablist" aria-label="League">
+            {(
+              [
+                ["nba", "NBA"],
+                ["nfl", "NFL"],
+                ["mlb", "MLB"],
+                ["nhl", "NHL"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`fchip${league === key ? " active" : ""}`}
+                onClick={() => setLeague(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {gamesLoading && (
+            <div className="note">
+              Loading {league.toUpperCase()} games for {prettyDate(date)}…
+            </div>
+          )}
+          {gamesError && <div className="err">{gamesError}</div>}
+          {games && games.length === 0 && !gamesError && !gamesLoading && (
+            <div className="filtered-empty">
+              <span className="big">No games that day</span>
+              No {league.toUpperCase()} games on {prettyDate(date)}. Shift a
+              day or switch leagues.
+            </div>
+          )}
+          {games && games.length > 0 && (
+            <div className="flight-card-list">
+              {games.map((g) => {
+                const places = gamePlaces(g.city);
+                const z = zonedDateMinutes(g.startISO, places[0] ? tzForPlace(places[0]) : "America/Chicago");
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`game-card${selectedGame?.id === g.id ? " selected" : ""}`}
+                    onClick={() => void selectGame(g)}
+                  >
+                    <span className="game-eyebrow">Game Day · {league.toUpperCase()}</span>
+                    <strong className="game-name">{g.name}</strong>
+                    <span className="game-meta">
+                      {g.venue} · {g.city}
+                      {z ? ` · ${prettyDate(z.date)} · tip ${fmtMinutes(z.minutes)} local` : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {selectedGame && (
+            <>
+              <div className="results-head" style={{ marginTop: 18 }}>
+                <div className="rh-main">
+                  <p>
+                    <strong>Qualifying flights</strong> · from {origin}
+                  </p>
+                  <span className="rh-sub">
+                    Landing at least 45 minutes before tip-off, venue time
+                  </span>
+                </div>
+              </div>
+              {gameLoading && <div className="note">Checking flights that beat tip-off…</div>}
+              {gameNote && <div className="filtered-empty">{gameNote}</div>}
+              {gameFlights &&
+                (gameFlights.list.length > 0 ? (
+                  <div className="flight-card-list">
+                    {gameFlights.list.map(({ f, atVenue, before }) => (
+                      <FlightCard
+                        key={`${f.flightNumbers}-${f.departTime}-${f.o}-${f.d}`}
+                        flight={f}
+                        date={gameFlights.tipDate}
+                        tag={`At venue ${fmtMinutes(atVenue)} · ${Math.floor(before / 60)}h ${String(before % 60).padStart(2, "0")}m before tip-off`}
+                        onAlert={() => openAlert(f.o, f.d, gameFlights.tipDate, f.goWild)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="filtered-empty">
+                    <span className="big">No flights beat tip-off</span>
+                    Nothing from {origin} gets you to the venue before this
+                    game under the current filters. Try the day before, or
+                    loosen the filters.
+                  </div>
+                ))}
             </>
           )}
         </>

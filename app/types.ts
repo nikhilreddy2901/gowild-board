@@ -148,3 +148,14 @@ export interface McLeg {
   destination: string;
   date: string;
 }
+
+/** A game from /api/games (ESPN scoreboard, normalized). */
+export interface GameInfo {
+  id: string;
+  name: string;
+  startISO: string;
+  venue: string;
+  city: string;
+  state: string;
+  teams: { home: boolean; name: string; abbr: string }[];
+}
