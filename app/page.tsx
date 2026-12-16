@@ -1023,8 +1023,10 @@ export default function Home() {
 
       <header className="app-header">
         <div className="brand-text">
-          <h1>GoWild Board</h1>
-          <div className="brand-sub">Quit searching. Start hunting.</div>
+          <span className="brand-wordmark">
+            GoWild<span className="brand-slash">/</span>Board
+          </span>
+          <span className="brand-sub">Quit searching. Start hunting.</span>
         </div>
         <div className="live-dot-wrap" aria-label={activeSource ? sourceShort(activeSource) : "Loading"}>
           <span
@@ -1036,7 +1038,7 @@ export default function Home() {
         </div>
         <button
           type="button"
-          className={`icon-btn${refreshing ? " spinning" : ""}`}
+          className={`header-icon-button${refreshing ? " spinning" : ""}`}
           onClick={() => void refreshAll(true)}
           disabled={refreshing}
           aria-label="Refresh"
@@ -1245,7 +1247,7 @@ export default function Home() {
           ))}
         </div>
         <div className="filter-group-lbl">Sort by</div>
-        <div className="segmented" role="tablist" aria-label="Sort results">
+        <div className="sort-pills" role="tablist" aria-label="Sort results">
           {(
             [
               ["price", "Price"],
@@ -1361,9 +1363,18 @@ export default function Home() {
       {destination && (
         <>
           <div className="results-head">
-            <h2>
-              {origin} → {destination} · {prettyDate(date)}
-            </h2>
+            <div className="rh-main">
+              <p>
+                <strong>
+                  {origin} → {destination}
+                </strong>{" "}
+                · {prettyDate(date)}
+              </p>
+              <span className="rh-sub">
+                {routeFlights.length} flight{routeFlights.length === 1 ? "" : "s"} ·{" "}
+                {routeData ? sourceShort(routeData.source) : "Loading"}
+              </span>
+            </div>
             <button
               type="button"
               className="alert-btn"
@@ -1403,27 +1414,27 @@ export default function Home() {
             </div>
           )}
           {routeFlights.length > 0 && (
-            <section className="panel flush">
+            <div className="flight-card-list">
               {routeFlights.map((f, i) => (
-                <FlightRow
+                <FlightCard
                   key={i}
                   flight={f}
                   origin={origin}
                   destination={destination}
+                  date={date}
+                  tag={
+                    f.goWild != null &&
+                    f.goWild ===
+                      Math.min(
+                        ...routeFlights.map((x) => x.goWild ?? Infinity),
+                      )
+                      ? "Cheapest GoWild"
+                      : undefined
+                  }
                   onAlert={() => openAlert(origin, destination, date, f.goWild)}
                 />
               ))}
-            </section>
-          )}
-          {routeData && routeFlights.length > 0 && (
-            <a
-              className="book-link"
-              href={bookingUrl(origin, destination, date)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Book on Frontier
-            </a>
+            </div>
           )}
         </>
       )}
@@ -1761,19 +1772,25 @@ function DestCard({
           {!routeLoading && flights.length === 0 && routeSource !== "error" && !routeNote && (
             <div className="note">No flights match the current filters for this route.</div>
           )}
-          {flights.map((f, i) => (
-            <FlightRow
-              key={i}
-              flight={f}
-              origin={origin}
-              destination={e.destination}
-              onAlert={() => onAlert(e.destination, date, f.goWild)}
-            />
-          ))}
-          {!routeLoading && flights.length > 0 && (
-            <a className="book-link" href={bookingUrl(origin, e.destination, date)} target="_blank" rel="noreferrer">
-              Book on Frontier
-            </a>
+          {flights.length > 0 && (
+            <div className="flight-card-list" style={{ marginTop: 10 }}>
+              {flights.map((f, i) => (
+                <FlightCard
+                  key={i}
+                  flight={f}
+                  origin={origin}
+                  destination={e.destination}
+                  date={date}
+                  tag={
+                    f.goWild != null &&
+                    f.goWild === Math.min(...flights.map((x) => x.goWild ?? Infinity))
+                      ? "Cheapest GoWild"
+                      : undefined
+                  }
+                  onAlert={() => onAlert(e.destination, date, f.goWild)}
+                />
+              ))}
+            </div>
           )}
         </div>
       )}
@@ -1781,97 +1798,264 @@ function DestCard({
   );
 }
 
-/* ---------------- Flight row ---------------- */
+/* ---------------- Flight card (reference anatomy) ---------------- */
 
-function FlightBody({ flight: f, origin, destination }: { flight: FlightFare; origin: string; destination: string }) {
-  const gwSeats = seatCount(f.goWildSeats);
-  const gwSeatsRaw = seatsInfo(f.goWildSeats);
+/** Whole-dollar hero price like the reference cards ($16, not $16.00);
+ *  cents stay exact when the fare has them ($15.50). */
+function price(n: number): string {
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
+}
+
+function longDate(dateStr: string): string {
+  return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function arriveLabel(f: FlightFare): string {
+  const d = new Date(f.arriveISO);
+  if (Number.isNaN(d.getTime())) return "";
+  return `Arrives ${d.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
+}
+
+function ClockIcon() {
   return (
-    <>
-      <div className="f-ident">
-        <b>
-          {origin} → {destination}
-        </b>{" "}
-        · Flight {f.flightNumbers} · Frontier
-      </div>
-      <div className="flight-main">
-        <div className="f-time">
-          <span className="t">{f.departTime}</span>
-          <span className="ap">{origin}</span>
-        </div>
-        <div className="f-path">
-          <div className="f-dur">{f.duration}</div>
-          <div className="f-line">
-            <PlaneIcon size={15} />
-          </div>
-          <div className={`f-stops${f.stops > 0 ? " connecting" : ""}`}>{f.stopsText}</div>
-        </div>
-        <div className="f-time right">
-          <span className="t">{f.arriveTime}</span>
-          <span className="ap">
-            {destination}
-            {f.nextDayArrival ? " +1 day" : ""}
-          </span>
-        </div>
-      </div>
-      <div className="fare-strip">
-        <div className="fare-cell gw">
-          <span className="fare-label">GoWild</span>
-          {f.goWild != null ? (
-            <span className="fare-price">{money(f.goWild)}</span>
-          ) : (
-            <span className="fare-price none">No GoWild</span>
-          )}
-          {f.goWild != null &&
-            (gwSeats != null ? (
-              <span className={`fare-sub${gwSeats <= 3 ? " low" : ""}`}>Seats: {gwSeats}</span>
-            ) : gwSeatsRaw ? (
-              <span className="fare-sub">{gwSeatsRaw.text}</span>
-            ) : (
-              <span className="fare-sub">Pass fare</span>
-            ))}
-        </div>
-        <div className="fare-cell den">
-          <span className="fare-label">Discount Den</span>
-          {f.discountDen != null ? (
-            <span className="fare-price">{money(f.discountDen)}</span>
-          ) : (
-            <span className="fare-price none">—</span>
-          )}
-          <span className="fare-sub">Den fare</span>
-        </div>
-        <div className="fare-cell std">
-          <span className="fare-label">Standard</span>
-          {f.cash != null ? (
-            <span className="fare-price">{money(f.cash)}</span>
-          ) : (
-            <span className="fare-price none">—</span>
-          )}
-          <span className="fare-sub">Regular fare</span>
-        </div>
-      </div>
-    </>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
   );
 }
 
-function FlightRow({
-  flight,
+function CalIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
+    </svg>
+  );
+}
+
+function ChevronIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+type FareKind = "gowild" | "discount-den" | "standard";
+
+const FARE_KIND_LABEL: Record<FareKind, string> = {
+  gowild: "GoWild",
+  "discount-den": "Discount Den",
+  standard: "Standard",
+};
+
+function FlightCard({
+  flight: f,
   origin,
   destination,
+  date,
+  tag,
   onAlert,
 }: {
   flight: FlightFare;
   origin: string;
   destination: string;
+  date: string;
+  tag?: string;
   onAlert: () => void;
 }) {
-  return (
-    <div className="flight">
-      <FlightBody flight={flight} origin={origin} destination={destination} />
-      <button type="button" className="alert-btn small" onClick={onAlert}>
-        <BellIcon size={14} /> Trap it
-      </button>
+  const [expanded, setExpanded] = useState(false);
+  const gwSeats = seatCount(f.goWildSeats);
+  const gwSeatsRaw = seatsInfo(f.goWildSeats);
+
+  // Headline fare: GoWild when it exists, else the cheapest bookable fare,
+  // labelled and coloured by its own class — the reference card's rule.
+  const headline: { kind: FareKind; value: number } | null =
+    f.goWild != null
+      ? { kind: "gowild", value: f.goWild }
+      : f.discountDen != null
+        ? { kind: "discount-den", value: f.discountDen }
+        : f.cash != null
+          ? { kind: "standard", value: f.cash }
+          : null;
+
+  const headlineSmall =
+    headline?.kind === "gowild"
+      ? gwSeats != null
+        ? `Seats: ${gwSeats}`
+        : gwSeatsRaw
+          ? gwSeatsRaw.text
+          : "Pass fare"
+      : headline
+        ? "No GoWild seats"
+        : "";
+
+  const fareCell = (
+    kind: FareKind,
+    value: number | null,
+    sub: string,
+  ) => (
+    <div className={`fare-detail fare-detail-${kind}`}>
+      <span>{FARE_KIND_LABEL[kind]}</span>
+      {value != null ? (
+        <strong className={`fare-price-${kind}`}>{price(value)}</strong>
+      ) : (
+        <strong className="fd-none">{kind === "gowild" ? "No GoWild" : "—"}</strong>
+      )}
+      <small>{sub}</small>
     </div>
+  );
+
+  return (
+    <article className={`flight-card${expanded ? " is-expanded" : ""}`}>
+      <div className="flight-card-head">
+        <div className="flight-option">
+          {tag && <span className="flight-option-tag">{tag}</span>}
+          <span className="flight-option-date">{longDate(date)}</span>
+        </div>
+        {headline && (
+          <div className="flight-headline-fare">
+            <strong className={`fare-price-${headline.kind}`}>{price(headline.value)}</strong>
+            <span className={`fare-price-${headline.kind}`}>{FARE_KIND_LABEL[headline.kind]}</span>
+            {headlineSmall && <small>{headlineSmall}</small>}
+          </div>
+        )}
+      </div>
+
+      <div className="flight-route">
+        <span className="sr-only">
+          Departs {f.departTime} from {origin}, arrives {f.arriveTime} in {destination}. {f.stopsText}.
+        </span>
+        <div className="flight-endpoint" aria-hidden="true">
+          <strong>{f.departTime}</strong>
+          <span>{origin}</span>
+        </div>
+        <div className="flight-path" aria-hidden="true">
+          <span className="flight-path-track">
+            <span className="flight-path-plane">
+              <PlaneIcon size={17} />
+            </span>
+          </span>
+          <div className="flight-path-label">
+            <span className={`flight-path-nonstop${f.stops > 0 ? " connecting" : ""}`}>
+              {f.stopsText}
+            </span>
+          </div>
+        </div>
+        <div className="flight-endpoint flight-endpoint-arr" aria-hidden="true">
+          <strong>{f.arriveTime}</strong>
+          <span>{destination}</span>
+          {f.nextDayArrival && <small>+1 day</small>}
+        </div>
+      </div>
+
+      <div className="flight-statbar">
+        <div className="flight-stats">
+          <span className="flight-stat">
+            <ClockIcon />
+            {f.duration}
+          </span>
+          <span className={`flight-stat flight-stat-stops ${f.stops === 0 ? "res-good" : "res-warn"}`}>
+            <span className="flight-stat-dot" aria-hidden="true" />
+            {f.stops === 0 ? "Nonstop" : f.stopsText}
+          </span>
+          <span className="flight-stat flight-stat-arrival">
+            <CalIcon />
+            {arriveLabel(f)}
+          </span>
+        </div>
+        <div className="flight-actions">
+          <button
+            type="button"
+            className="details-button"
+            onClick={() => setExpanded((x) => !x)}
+            aria-expanded={expanded}
+            aria-label={`Details for flight ${f.flightNumbers}`}
+          >
+            <span className="details-chevron">
+              <ChevronIcon />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="alert-bell-button"
+            onClick={onAlert}
+            aria-label={`Set a trap for flight ${f.flightNumbers}`}
+            title="Trap it"
+          >
+            <BellIcon size={17} />
+          </button>
+          <a
+            className="book-button"
+            href={bookingUrl(origin, destination, date)}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Book ${origin} to ${destination} on Frontier`}
+          >
+            Book
+          </a>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="flight-card-details">
+          <div className="fare-breakdown">
+            {fareCell(
+              "gowild",
+              f.goWild,
+              f.goWild == null
+                ? "No pass seats"
+                : gwSeats != null
+                  ? `Seats: ${gwSeats}`
+                  : gwSeatsRaw
+                    ? gwSeatsRaw.text
+                    : "Pass fare",
+            )}
+            {fareCell("discount-den", f.discountDen, "Members fare")}
+            {fareCell("standard", f.cash, "Regular fare")}
+          </div>
+          <div className="segment-breakdown">
+            <div className="segment-breakdown-head">
+              <span>Flights</span>
+              <strong>{f.duration}</strong>
+            </div>
+            <div className="segment-group">
+              <div className="segment-row">
+                <div>
+                  <strong>
+                    {origin} to {destination}
+                  </strong>
+                  <span>
+                    Flight {f.flightNumbers}
+                    {f.stops > 0 ? ` · ${f.stopsText}` : ""}
+                  </span>
+                </div>
+                <div>
+                  <strong>
+                    {f.departTime} - {f.arriveTime}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </article>
   );
 }
 
