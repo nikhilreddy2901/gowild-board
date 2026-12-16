@@ -5,13 +5,13 @@ import { METROS, expandPlace, isMetro } from "@/lib/airports";
 import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
-  RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
+  McLeg, RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
 } from "./types";
 import {
-  clockTime, durationMinutes, fmtDate, placeCityLine, prettyDate, sourceShort, timeToMinutes,
+  clockTime, durationMinutes, fmtDate, moneyWhole, placeCityLine, prettyDate, sourceShort, timeToMinutes,
 } from "./helpers";
 import {
-  AlertsBanner, AirportPicker, BellIcon, CalendarPanel, DestCard, FlightCard, NotifyPanel,
+  AlertsBanner, AirportPicker, BellIcon, CalendarPanel, DayTripCombo, DestCard, FlightCard, NotifyPanel,
   RangeWindow, RefreshIcon, SwapIcon, WatchCard, WatchRuleFields, WatchSheet, usePushStatus,
 } from "./components";
 
@@ -19,8 +19,10 @@ import {
  *  here is a working mode, never decoration). */
 const VIEW_MODES: { key: ViewMode; label: string }[] = [
   { key: "oneway", label: "One-way" },
+  { key: "daytripper", label: "DayTripper" },
   { key: "routefinder", label: "Route Finder" },
   { key: "calendar", label: "Calendar" },
+  { key: "multicity", label: "Multi-City" },
 ];
 
 const ALL_FARE_CLASSES: FareClass[] = ["standard", "den", "gowild"];
@@ -68,7 +70,18 @@ export default function Home() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortBy, setSortBy] = useState<"price" | "earliest" | "shortest">("price");
 
-  const [picker, setPicker] = useState<"origin" | "dest" | "nw-origin" | "nw-dest" | null>(null);
+  const [picker, setPicker] = useState<
+    "origin" | "dest" | "nw-origin" | "nw-dest" | "mc-origin" | "mc-dest" | null
+  >(null);
+  /* DayTripper state */
+  const [dayTrip, setDayTrip] = useState<{ out: RouteData; back: RouteData } | null>(null);
+  const [dayTripLoading, setDayTripLoading] = useState(false);
+  const [dayTripError, setDayTripError] = useState<string | null>(null);
+  /* Multi-City state */
+  const [mcLegs, setMcLegs] = useState<McLeg[]>([]);
+  const [mcLegIndex, setMcLegIndex] = useState(0);
+  const [mcResults, setMcResults] = useState<(RouteData | null)[] | null>(null);
+  const [mcLoading, setMcLoading] = useState(false);
   const [alertDraft, setAlertDraft] = useState<WatchDraft | null>(null);
   const [alertError, setAlertError] = useState<string | null>(null);
   const [newDraft, setNewDraft] = useState<WatchDraft | null>(null);
@@ -335,6 +348,26 @@ export default function Home() {
         setRouteError("Couldn't load this route — check your connection and try again.");
       } finally {
         setRouteLoading(false);
+      }
+    },
+    [fetchRoutePlace],
+  );
+
+  /** DayTripper: both directions for the same date, fetched serially
+   *  through the shared place cache/pacer. */
+  const loadDayTrip = useCallback(
+    async (o: string, dst: string, d: string) => {
+      setDayTripLoading(true);
+      setDayTripError(null);
+      try {
+        const out = await fetchRoutePlace(o, dst, d);
+        const back = await fetchRoutePlace(dst, o, d);
+        setDayTrip({ out, back });
+      } catch {
+        setDayTrip(null);
+        setDayTripError("Couldn't load day-trip fares — check your connection and try again.");
+      } finally {
+        setDayTripLoading(false);
       }
     },
     [fetchRoutePlace],
@@ -645,6 +678,25 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restored, origin, destination, date, loadRouteView]);
 
+  // DayTripper loads when the mode is active and a destination is set.
+  useEffect(() => {
+    if (!restored || viewMode !== "daytripper" || !destination) return;
+    void loadDayTrip(origin, destination, date);
+  }, [restored, viewMode, origin, destination, date, loadDayTrip]);
+
+  // Seed the Multi-City chain from the current search the first time
+  // the mode is opened.
+  useEffect(() => {
+    if (viewMode !== "multicity" || mcLegs.length > 0) return;
+    const plus2 = fmtDate(new Date(Date.now() + 2 * 86400000));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMcLegs([
+      { origin, destination: destination ?? "", date },
+      { origin: destination ?? "", destination: "", date: plus2 },
+    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
+
   useEffect(() => {
     if (!restored) return;
     if (destination) void loadCalendar(origin, destination, calMonth);
@@ -857,6 +909,70 @@ export default function Home() {
     [routeData, flightPasses, sortFlights],
   );
 
+  /** DayTripper pairings: a same-day return must leave at least 45
+   *  minutes after the outbound lands. Ranked by combined GoWild. */
+  const dayCombos = useMemo(() => {
+    if (!dayTrip) return [];
+    const outs = dayTrip.out.flights.filter(flightPasses);
+    const backs = dayTrip.back.flights.filter(flightPasses);
+    const combos: { out: TaggedFlight; back: TaggedFlight; ground: number; gwTotal: number | null; total: number }[] = [];
+    for (const o of outs) {
+      if (o.nextDayArrival) continue;
+      const arr = timeToMinutes(o.arriveISO, o.arriveTime);
+      if (arr == null) continue;
+      for (const b of backs) {
+        const dep = timeToMinutes(b.departISO, b.departTime);
+        if (dep == null || dep < arr + 45) continue;
+        const gwTotal = o.goWild != null && b.goWild != null ? o.goWild + b.goWild : null;
+        const total =
+          (o.goWild ?? o.discountDen ?? o.cash ?? Infinity) +
+          (b.goWild ?? b.discountDen ?? b.cash ?? Infinity);
+        combos.push({ out: o, back: b, ground: dep - arr, gwTotal, total });
+      }
+    }
+    combos.sort(
+      (a, b) =>
+        (a.gwTotal == null ? 1 : 0) - (b.gwTotal == null ? 1 : 0) ||
+        (a.gwTotal ?? a.total) - (b.gwTotal ?? b.total),
+    );
+    return combos.slice(0, 8);
+  }, [dayTrip, flightPasses]);
+
+  /** Multi-City: fetch each leg serially (shared cache/pacer) and keep
+   *  the per-leg results for best-pick rendering. */
+  const buildItinerary = useCallback(async () => {
+    setMcLoading(true);
+    const results: (RouteData | null)[] = [];
+    for (const leg of mcLegs) {
+      if (!leg.origin || !leg.destination) {
+        results.push(null);
+        continue;
+      }
+      try {
+        results.push(await fetchRoutePlace(leg.origin, leg.destination, leg.date));
+      } catch {
+        results.push(null);
+      }
+    }
+    setMcResults(results);
+    setMcLoading(false);
+  }, [mcLegs, fetchRoutePlace]);
+
+  /** Best flight of a leg under the active filters: GoWild first. */
+  const pickBestLeg = useCallback(
+    (rd: RouteData | null): TaggedFlight | null => {
+      if (!rd) return null;
+      const fs = rd.flights.filter(flightPasses);
+      if (fs.length === 0) return null;
+      return [...fs].sort(
+        (a, b) =>
+          (a.goWild ?? Infinity) - (b.goWild ?? Infinity) ||
+          (a.discountDen ?? a.cash ?? Infinity) - (b.discountDen ?? b.cash ?? Infinity),
+      )[0];
+    },
+    [flightPasses],
+  );
+
   /** Active-filter count for the Filters button (the owner's Max
    *  GoWild price stays visible in the button label when set). */
   const activeFilterCount =
@@ -944,6 +1060,25 @@ export default function Home() {
       if (code) setNewDraft((d) => (d ? { ...d, origin: code } : d));
     } else if (picker === "nw-dest") {
       if (code) setNewDraft((d) => (d ? { ...d, destination: code } : d));
+    } else if (picker === "mc-origin") {
+      if (code) {
+        setMcLegs((legs) => legs.map((l, i) => (i === mcLegIndex ? { ...l, origin: code } : l)));
+        setMcResults(null);
+      }
+    } else if (picker === "mc-dest") {
+      if (code) {
+        setMcLegs((legs) =>
+          legs.map((l, i) => {
+            if (i !== mcLegIndex) return l;
+            return { ...l, destination: code };
+          }),
+        );
+        // Chain: the next leg starts where this one ends.
+        setMcLegs((legs) =>
+          legs.map((l, i) => (i === mcLegIndex + 1 && !l.origin ? { ...l, origin: code } : l)),
+        );
+        setMcResults(null);
+      }
     }
     setPicker(null);
     setExpanded(null);
@@ -1006,6 +1141,7 @@ export default function Home() {
           <div className="hunt-eyebrow">Frontier GoWild</div>
           <h2 className="hunt-title">The Hunt</h2>
         </div>
+        {viewMode !== "multicity" && (
         <div className="route-fields">
           <button type="button" className="airport-btn" onClick={() => setPicker("origin")}>
             <span className="ab-label">From</span>
@@ -1030,6 +1166,8 @@ export default function Home() {
           </button>
         </div>
 
+        )}
+
         {/* Mode tabs (the reference's Hunt modes): a horizontally
             scrollable pill row — solid orange active pill, plain text
             otherwise. Every tab is a working mode. */}
@@ -1048,7 +1186,7 @@ export default function Home() {
           ))}
         </div>
 
-        {(viewMode === "oneway" || viewMode === "routefinder") && (
+        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper") && (
         <div style={{ marginTop: 16 }}>
           <div className="date-row">
             {days.map((d) => (
@@ -1319,6 +1457,212 @@ export default function Home() {
 
       <NotifyPanel push={push} />
 
+      {/* ---------- DayTripper mode ---------- */}
+      {viewMode === "daytripper" && (
+        <>
+          {!destination && (
+            <div className="filtered-empty">
+              <span className="big">Pick a destination first</span>
+              DayTripper pairs a morning out with a same-day back. Choose
+              where you&apos;re headed and we&apos;ll build the day plans.
+              <div>
+                <button type="button" className="alert-btn retry-btn" onClick={() => setPicker("dest")}>
+                  Choose a destination
+                </button>
+              </div>
+            </div>
+          )}
+          {destination && dayTripError && <div className="err">{dayTripError}</div>}
+          {destination && dayTripLoading && !dayTrip && (
+            <div className="note">Pairing up your day trip…</div>
+          )}
+          {destination && dayTrip && (
+            <>
+              <div className="results-head" style={{ marginTop: 18 }}>
+                <div className="rh-main">
+                  <p>
+                    <strong>DayTripper</strong> · {origin} ⇄ {destination}
+                  </p>
+                  <span className="rh-sub">
+                    {prettyDate(date)} · {dayCombos.length} same-day pairing
+                    {dayCombos.length === 1 ? "" : "s"} · out {sourceShort(dayTrip.out.source)} · back{" "}
+                    {sourceShort(dayTrip.back.source)}
+                  </span>
+                </div>
+              </div>
+              {dayCombos.length > 0 ? (
+                <div className="flight-card-list">
+                  {dayCombos.map((c) => (
+                    <DayTripCombo
+                      key={`${c.out.flightNumbers}-${c.out.departTime}-${c.back.flightNumbers}-${c.back.departTime}`}
+                      out={c.out}
+                      back={c.back}
+                      groundMinutes={c.ground}
+                      gwTotal={c.gwTotal}
+                      total={c.total}
+                      date={date}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="filtered-empty">
+                  <span className="big">No same-day round trip</span>
+                  No return leaves at least 45 minutes after an outbound
+                  lands that day — or the filters are hiding the pairings.
+                  Try another date or loosen the filters.
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {/* ---------- Multi-City mode ---------- */}
+      {viewMode === "multicity" && (
+        <>
+          <section className="panel mc-panel">
+            {mcLegs.map((leg, i) => (
+              <div className="mc-leg" key={i}>
+                <span className="mc-leg-n">Leg {i + 1}</span>
+                <div className="mc-leg-fields">
+                  <button
+                    type="button"
+                    className="airport-btn"
+                    onClick={() => {
+                      setMcLegIndex(i);
+                      setPicker("mc-origin");
+                    }}
+                  >
+                    <span className="ab-label">From</span>
+                    <span className="ab-code">{leg.origin || "—"}</span>
+                    <span className="ab-city">{leg.origin ? placeCityLine(leg.origin) : "Pick a start"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="airport-btn"
+                    onClick={() => {
+                      setMcLegIndex(i);
+                      setPicker("mc-dest");
+                    }}
+                  >
+                    <span className="ab-label">To</span>
+                    <span className="ab-code">{leg.destination || "—"}</span>
+                    <span className="ab-city">
+                      {leg.destination ? placeCityLine(leg.destination) : "Pick a destination"}
+                    </span>
+                  </button>
+                  <input
+                    type="date"
+                    className="mc-date"
+                    value={leg.date}
+                    min={todayStr}
+                    aria-label={`Leg ${i + 1} date`}
+                    onChange={(e) => {
+                      setMcLegs((legs) =>
+                        legs.map((l, j) => (j === i ? { ...l, date: e.target.value } : l)),
+                      );
+                      setMcResults(null);
+                    }}
+                  />
+                  {mcLegs.length > 2 && (
+                    <button
+                      type="button"
+                      className="mc-x"
+                      aria-label={`Remove leg ${i + 1}`}
+                      onClick={() => {
+                        setMcLegs((legs) => legs.filter((_, j) => j !== i));
+                        setMcResults(null);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <div className="mc-actions">
+              {mcLegs.length < 4 && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    const last = mcLegs[mcLegs.length - 1];
+                    const d = new Date(`${last?.date ?? date}T12:00:00`);
+                    d.setDate(d.getDate() + 2);
+                    setMcLegs((legs) => [
+                      ...legs,
+                      { origin: last?.destination ?? "", destination: "", date: fmtDate(d) },
+                    ]);
+                    setMcResults(null);
+                  }}
+                >
+                  + Add leg
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={mcLoading || mcLegs.some((l) => !l.origin || !l.destination)}
+                onClick={() => void buildItinerary()}
+              >
+                {mcLoading ? "Building…" : "Build itinerary"}
+              </button>
+            </div>
+          </section>
+
+          {mcResults && (
+            <>
+              {(() => {
+                const picks = mcResults.map((rd, i) => ({ leg: mcLegs[i], best: pickBestLeg(rd) }));
+                const complete = picks.every((x) => x.best != null);
+                const grand = complete
+                  ? picks.reduce(
+                      (sum, x) => sum + (x.best!.goWild ?? x.best!.discountDen ?? x.best!.cash ?? 0),
+                      0,
+                    )
+                  : null;
+                return (
+                  <>
+                    <div className="results-head" style={{ marginTop: 18 }}>
+                      <div className="rh-main">
+                        <p>
+                          <strong>Your chain</strong> · {mcLegs.length} legs
+                        </p>
+                        <span className="rh-sub">
+                          {grand != null
+                            ? `Combined best fares ${moneyWhole(grand)}`
+                            : "Some legs have no fare under the current filters"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flight-card-list">
+                      {picks.map((x, i) =>
+                        x.best ? (
+                          <FlightCard
+                            key={i}
+                            flight={x.best}
+                            date={x.leg.date}
+                            tag={`Leg ${i + 1} · ${prettyDate(x.leg.date)}`}
+                            onAlert={() => openAlert(x.best!.o, x.best!.d, x.leg.date, x.best!.goWild)}
+                          />
+                        ) : (
+                          <div className="filtered-empty" key={i}>
+                            <span className="big">
+                              Leg {i + 1}: {x.leg.origin} → {x.leg.destination || "?"}
+                            </span>
+                            No fares fit the filters for this leg on {prettyDate(x.leg.date)}.
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </>
+          )}
+        </>
+      )}
+
       {/* ---------- Watches (the core) ---------- */}
       <section>
         <div className="results-head" style={{ marginTop: 18 }}>
@@ -1476,7 +1820,7 @@ export default function Home() {
       {picker && (
         <AirportPicker
           title={
-            picker === "origin" || picker === "nw-origin"
+            picker === "origin" || picker === "nw-origin" || picker === "mc-origin"
               ? "Flying from"
               : "Flying to"
           }
@@ -1488,7 +1832,11 @@ export default function Home() {
                 ? destination
                 : picker === "nw-origin"
                   ? (newDraft?.origin ?? null)
-                  : (newDraft?.destination ?? null)
+                  : picker === "mc-origin"
+                    ? (mcLegs[mcLegIndex]?.origin ?? null)
+                    : picker === "mc-dest"
+                      ? (mcLegs[mcLegIndex]?.destination ?? null)
+                      : (newDraft?.destination ?? null)
           }
           onClose={() => setPicker(null)}
           onPick={handlePick}

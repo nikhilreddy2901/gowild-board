@@ -1230,3 +1230,72 @@ export function NotifyPanel({ push }: { push: PushStatus }) {
     </section>
   );
 }
+
+/* ---------------- DayTripper combo ---------------- */
+
+/** One same-day round-trip pairing: outbound + return with the
+ *  combined total and time on the ground — the DayTripper day plan. */
+export function DayTripCombo({
+  out,
+  back,
+  groundMinutes,
+  gwTotal,
+  total,
+  date,
+}: {
+  out: TaggedFlight;
+  back: TaggedFlight;
+  groundMinutes: number;
+  gwTotal: number | null;
+  total: number;
+  date: string;
+}) {
+  const legRow = (tag: string, f: TaggedFlight) => (
+    <div className="dt-leg">
+      <span className="dt-tag">{tag}</span>
+      <div className="dt-leg-main">
+        <strong>
+          {f.departTime} {f.o} → {f.arriveTime} {f.d}
+          {f.nextDayArrival ? " (+1d)" : ""}
+        </strong>
+        <span>
+          {f.flightNumbers} · {f.duration} · {f.stops === 0 ? "Nonstop" : f.stopsText}
+        </span>
+      </div>
+      <div className="dt-leg-fare">
+        {f.goWild != null ? (
+          <strong className="fare-price-gowild">{price(f.goWild)}</strong>
+        ) : (
+          <strong>{price(f.discountDen ?? f.cash ?? 0)}</strong>
+        )}
+        <span>{f.goWild != null ? "GoWild" : f.discountDen != null ? "Den" : "Standard"}</span>
+      </div>
+      <a
+        className="btn-book dt-book"
+        href={bookingUrl(f.o, f.d, date)}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`Book ${f.o} to ${f.d} on Frontier`}
+      >
+        Book
+      </a>
+    </div>
+  );
+  return (
+    <article className="flight-card dt-card">
+      <div className="dt-head">
+        <div>
+          <span className="dt-total-label">{gwTotal != null ? "GoWild round trip" : "Round trip"}</span>
+          <strong className={`dt-total${gwTotal != null ? " fare-price-gowild" : ""}`}>
+            {price(gwTotal ?? total)}
+          </strong>
+        </div>
+        <span className="dt-ground">
+          {Math.floor(groundMinutes / 60)}h {String(groundMinutes % 60).padStart(2, "0")}m on the ground
+        </span>
+      </div>
+      {legRow("Out", out)}
+      {legRow("Back", back)}
+    </article>
+  );
+}

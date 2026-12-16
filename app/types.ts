@@ -139,5 +139,12 @@ export type PushState =
   | "unsupported"
   | "busy";
 
-export type ViewMode = "oneway" | "routefinder" | "calendar";
+export type ViewMode = "oneway" | "daytripper" | "routefinder" | "calendar" | "multicity" | "sports";
 export type FareClass = "standard" | "den" | "gowild";
+
+/** One leg of a Multi-City chain. */
+export interface McLeg {
+  origin: string;
+  destination: string;
+  date: string;
+}
