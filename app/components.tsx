@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AIRPORTS, METROS, METRO_LIST, ORIGINS } from "@/lib/airports";
+import { AIRPORTS, METRO_LIST, ORIGINS, metroOf } from "@/lib/airports";
 import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarResponse, DataSource, ScanEntry, TaggedFlight,
@@ -369,10 +369,10 @@ export function WatchCard({
   const oCode = w.originMetro ?? w.origin;
   const dCode = w.destinationMetro ?? w.destination;
   const oSub = w.originMetro
-    ? METROS[w.originMetro].members.join(" · ")
+    ? (metroOf(w.originMetro)?.members.join(" · ") ?? "")
     : (AIRPORTS[w.origin] ?? "");
   const dSub = w.destinationMetro
-    ? METROS[w.destinationMetro].members.join(" · ")
+    ? (metroOf(w.destinationMetro)?.members.join(" · ") ?? "")
     : (AIRPORTS[w.destination] ?? "");
 
   return (

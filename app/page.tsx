@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { METROS, expandPlace, isMetro } from "@/lib/airports";
+import { expandPlace, isMetro, metroOf } from "@/lib/airports";
 import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
@@ -597,7 +597,7 @@ export default function Home() {
       }
       const toApi = (place: string) =>
         isMetro(place)
-          ? { code: METROS[place].members[0], metro: place }
+          ? { code: metroOf(place)!.members[0], metro: place }
           : { code: place, metro: undefined };
       const o = toApi(draft.origin);
       const d = toApi(draft.destination);

@@ -11,13 +11,13 @@
    set is the dark system promoted to the default (and only) scheme.
    Calendar tints are color-mix derivations of the green on the black. */
 :root {
-  --bg: #0A0A0A;
-  --surface: #101010;
-  --surface-2: #171717;
-  --text: #F2EEE3;
-  --muted: #A8A296;
+  --bg: #0B0D10;
+  --surface: #12161B;
+  --surface-2: #171D24;
+  --text: #F4F0E6;
+  --muted: #9A958A;
   --faint: #6E6A5F;
-  --border: #232323;
+  --border: #262C34;
   --accent: #FF5A1F;
   --accent-fill: #FF5A1F;
   --on-accent: #0A0A0A;
@@ -31,24 +31,24 @@
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --font-ui: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-display: var(--font-barlow), "Arial Narrow", "Roboto Condensed", Impact, sans-serif;
-  --line-bright: #383838;
-  --overlay-rgb: 242, 238, 227;
+  --line-bright: #39424E;
+  --overlay-rgb: 244, 240, 230;
   --shadow-rgb: 0, 0, 0;
   --accent-rgb: 255, 90, 31;
   --gw-rgb: 77, 210, 138;
   --den-rgb: 90, 184, 255;
-  --header-rgb: 12, 12, 12;
+  --header-rgb: 11, 13, 16;
   --amber-text: #FF8A3D;
   --amber-bg: rgba(255, 138, 61, 0.14);
   --red: #FF4D6A;
   --red-bg: rgba(255, 77, 106, 0.1);
   --cal-1-bg: #4DD28A;
   --cal-1-text: #0A0A0A;
-  --cal-2-bg: color-mix(in srgb, #4DD28A 38%, #0A0A0A);
-  --cal-2-text: #F2EEE3;
-  --cal-3-bg: color-mix(in srgb, #4DD28A 22%, #0A0A0A);
-  --cal-3-text: #F2EEE3;
-  --cal-4-bg: color-mix(in srgb, #4DD28A 12%, #0A0A0A);
+  --cal-2-bg: color-mix(in srgb, #4DD28A 38%, #0B0D10);
+  --cal-2-text: #F4F0E6;
+  --cal-3-bg: color-mix(in srgb, #4DD28A 22%, #0B0D10);
+  --cal-3-text: #F4F0E6;
+  --cal-4-bg: color-mix(in srgb, #4DD28A 12%, #0B0D10);
   --cal-4-text: #4DD28A;
   color-scheme: dark;
 }

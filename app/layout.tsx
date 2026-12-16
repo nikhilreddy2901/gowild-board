@@ -38,7 +38,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   // Dark-first: the app renders the near-black system in every scheme.
-  themeColor: "#0A0A0A",
+  themeColor: "#0B0D10",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

@@ -1,9 +1,10 @@
-import { AIRPORTS, METROS, isMetro } from "@/lib/airports";
+import { AIRPORTS, metroOf } from "@/lib/airports";
 import type { DataSource, FlightFare } from "./types";
 
 /** City line for a place code (airport or metro) in pickers/buttons. */
 export function placeCityLine(code: string): string {
-  if (isMetro(code)) return `${METROS[code].name} — all airports`;
+  const m = metroOf(code);
+  if (m) return `${m.name} — all airports`;
   return AIRPORTS[code] ?? code;
 }
 
@@ -153,7 +154,7 @@ export function stopsSentence(f: FlightFare): string {
 const CITY_PLACES: Record<string, string[]> = {
   chicago: ["CHI"], dallas: ["DFX"], "fort worth": ["DFX"], arlington: ["DFX"],
   "new york": ["NYC"], "east rutherford": ["NYC"], brooklyn: ["NYC"],
-  "los angeles": ["QLA"], inglewood: ["QLA"],
+  "los angeles": ["LAA"], inglewood: ["LAA"],
   "san francisco": ["BAY"], "santa clara": ["BAY"], oakland: ["BAY"], "san jose": ["BAY"],
   miami: ["SFL"], "miami gardens": ["SFL"], "fort lauderdale": ["SFL"],
   washington: ["WAS"], landover: ["WAS"], baltimore: ["WAS"],
@@ -194,7 +195,7 @@ const PLACE_TZ: Record<string, string> = {
   MKE: CENTRAL, DFW: CENTRAL, DAL: CENTRAL, ORD: CENTRAL, MDW: CENTRAL, IAH: CENTRAL, HOU: CENTRAL,
   DEN: MOUNTAIN, SLC: MOUNTAIN, COS: MOUNTAIN, ABQ: MOUNTAIN, ELP: MOUNTAIN,
   PHX: "America/Phoenix", TUS: "America/Phoenix",
-  QLA: PACIFIC, BAY: PACIFIC, SEA: PACIFIC, PDX: PACIFIC, SAN: PACIFIC, SMF: PACIFIC,
+  LAA: PACIFIC, BAY: PACIFIC, SEA: PACIFIC, PDX: PACIFIC, SAN: PACIFIC, SMF: PACIFIC,
   RNO: PACIFIC, LAS: PACIFIC, LAX: PACIFIC, ONT: PACIFIC, SNA: PACIFIC, SFO: PACIFIC,
   OAK: PACIFIC, SJC: PACIFIC,
 };
