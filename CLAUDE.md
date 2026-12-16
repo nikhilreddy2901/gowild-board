@@ -82,6 +82,40 @@ traps", "+ Set a trap"). Palette tokens are in `app/globals.css` for
 light and dark. Keep the owner's rules visible in defaults: nonstop,
 depart after 8:30 AM, $50 default watch cap.
 
+## PENDING: exact FlyGoWild UI/UX clone
+
+Status as of Dec 16, 2026: **colours and copy register are already
+matched** — the palette was extracted from flygowild.com's CSS and the
+tokens live in `app/globals.css` (light and dark); the hunt-voice copy
+("Your traps", "+ Set a trap", price-hero cards, three-fare strip) is in
+place. That part is DONE — do not redo it.
+
+**What remains (owner will direct this later, with Claude, against this
+repo):** matching flygowild.com's UI and UX *exactly* — not just the
+look, but the layout, card anatomy, spacing, interaction patterns, and
+user flows — using flygowild.com itself as the reference. Compare
+screen by screen: home/search flow, results presentation, calendar,
+filters, and every state (loading, empty, error) against the reference
+and close the gaps until the two are indistinguishable in structure and
+behavior.
+
+Hard constraints while doing it:
+
+- Keep ALL existing functionality intact: instant-first loading
+  (banked-cache paint + background refresh), watches/"traps", push
+  alerts, the honest `source` labels, and the owner's baked-in defaults
+  (nonstop only, depart after 8:30 AM, $50 default watch cap).
+- Do not break the fare-data rules above — above all the DataDome
+  serial-pacing rule: no parallel aggregate fetching, ever.
+- Do not break the `/api` contracts (`/api/fares`, `/api/scan`,
+  `/api/calendar`, `/api/watches`, `/api/subscribe`, `/api/notify`,
+  `/api/vapid-public-key`) — response shapes and the `source` honesty
+  labels stay as they are. Restyle the client; the data layer is not
+  part of this task.
+- No FlyGoWild name, logo, or brand marks, and no lifted long-form
+  copy — match the UI/UX structure and behavior, keep this app's own
+  name (GoWild Board).
+
 ## Working agreements and known limits
 
 - Owner's process: publish each finished piece to production, run the
