@@ -1,0 +1,38 @@
+{
+  "background_color": "#F7F7F4",
+  "description": "Personal Frontier GoWild fare board with push alerts",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/icons/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/icons/icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icons/icon-maskable-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "180x180",
+      "src": "/icons/apple-touch-icon.png",
+      "type": "image/png"
+    }
+  ],
+  "id": "/",
+  "name": "GoWild Board",
+  "orientation": "portrait",
+  "scope": "/",
+  "short_name": "GoWild",
+  "start_url": "/",
+  "theme_color": "#00674F"
+}
