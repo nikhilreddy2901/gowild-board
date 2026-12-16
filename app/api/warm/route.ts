@@ -47,7 +47,11 @@ interface WarmItem {
 }
 
 interface WarmState {
+  /** Rotation cursor for tiers B–D. */
   cursor: number;
+  /** Rotation cursor WITHIN tier A — without it, every run would
+   *  re-warm the same first routes and starve the rest of tier A. */
+  tierACursor?: number;
   lastRunAt?: string;
   lastSummary?: Record<string, unknown>;
 }
@@ -152,9 +156,10 @@ async function runWarm() {
   const today = todayInChicago();
   const { tierA, rest } = buildQueue(today);
   const state = await readState();
+  const startTierA = tierA.length ? (state.tierACursor ?? 0) % tierA.length : 0;
   const startCursor = rest.length ? state.cursor % rest.length : 0;
-  const rotated = rest.slice(startCursor).concat(rest.slice(0, startCursor));
-  const queue = [...tierA, ...rotated];
+  const rotA = tierA.slice(startTierA).concat(tierA.slice(0, startTierA));
+  const rotRest = rest.slice(startCursor).concat(rest.slice(0, startCursor));
 
   let processed = 0;
   let skippedFresh = 0;
@@ -162,18 +167,18 @@ async function runWarm() {
   let failed = 0;
   let consecutiveFailures = 0;
   let aborted = false;
-  let restConsumed = 0; // items of `rotated` fully processed (for cursor)
+  let tierAConsumed = 0;
+  let restConsumed = 0;
 
-  for (let i = 0; i < queue.length; i++) {
-    if (Date.now() - startedAt > RUN_DEADLINE_MS || warmed + failed >= MAX_FETCHES_PER_RUN) break;
-    const item = queue[i];
-    const inRest = i >= tierA.length;
+  /** Process one item; returns false when the run must stop. */
+  const step = async (item: WarmItem, fetchCap: number): Promise<boolean> => {
+    if (Date.now() - startedAt > RUN_DEADLINE_MS) return false;
+    if (warmed + failed >= fetchCap) return false;
     processed++;
     const peek = await peekRouteCache(item.origin, item.destination, item.date);
     if (peek && peek.ageMs < SKIP_FRESH_MS) {
       skippedFresh++;
-      if (inRest) restConsumed++;
-      continue;
+      return true;
     }
     try {
       const result = await fetchRouteCached(item.origin, item.destination, item.date, {
@@ -195,28 +200,47 @@ async function runWarm() {
       failed++;
       consecutiveFailures++;
     }
-    if (inRest) restConsumed++;
-    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-      aborted = true;
-      break;
+    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) aborted = true;
+    return !aborted;
+  };
+
+  // Tier A gets the larger share of the fetch budget; both segments
+  // rotate via persisted cursors so coverage spreads across runs
+  // instead of re-warming the same head of the queue forever.
+  const TIER_A_FETCH_CAP = 10;
+  for (const item of rotA) {
+    if (!(await step(item, TIER_A_FETCH_CAP))) break;
+    tierAConsumed++;
+  }
+  if (!aborted && Date.now() - startedAt <= RUN_DEADLINE_MS) {
+    for (const item of rotRest) {
+      if (!(await step(item, MAX_FETCHES_PER_RUN))) break;
+      restConsumed++;
     }
   }
 
+  const nextTierACursor = tierA.length ? (startTierA + tierAConsumed) % tierA.length : 0;
   const nextCursor = rest.length ? (startCursor + restConsumed) % rest.length : 0;
   const summary = {
     ok: true,
     ranAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
-    queueSize: queue.length,
+    queueSize: tierA.length + rest.length,
     tierASize: tierA.length,
     processed,
     skippedFresh,
     warmed,
     failed,
     aborted,
+    nextTierACursor,
     nextCursor,
   };
-  await writeState({ cursor: nextCursor, lastRunAt: summary.ranAt, lastSummary: summary });
+  await writeState({
+    cursor: nextCursor,
+    tierACursor: nextTierACursor,
+    lastRunAt: summary.ranAt,
+    lastSummary: summary,
+  });
   return summary;
 }
 
