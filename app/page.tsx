@@ -1,382 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AIRPORTS, METROS, METRO_LIST, ORIGINS, expandPlace, isMetro } from "@/lib/airports";
+import { METROS, expandPlace, isMetro } from "@/lib/airports";
+import type {
+  CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
+  RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
+} from "./types";
+import {
+  clockTime, durationMinutes, fmtDate, placeCityLine, prettyDate, sourceShort, timeToMinutes,
+} from "./helpers";
+import {
+  AlertsBanner, AirportPicker, BellIcon, CalendarPanel, DestCard, FlightCard, NotifyPanel,
+  RangeWindow, RefreshIcon, SwapIcon, WatchCard, WatchRuleFields, WatchSheet, usePushStatus,
+} from "./components";
 
-/* ---------------- Types (mirror the API responses) ---------------- */
-
-interface ScanEntry {
-  destination: string;
-  city: string;
-  flightCount: number;
-  nonstopCount: number;
-  bestGoWild: number | null;
-  bestGoWildSeats: string | null;
-  bestGoWildDepartTime: string | null;
-  bestGoWildNonstop: boolean;
-  bestCash: number | null;
-  bestCashNonstop: boolean;
-}
-
-type DataSource = "live" | "stale" | "seed" | "mixed" | "error";
-
-interface ScanResponse {
-  origin: string;
-  date: string;
-  source: DataSource;
-  note?: string;
-  entries: ScanEntry[];
-  /** True when the server is revalidating stale/missing routes in the background. */
-  refreshing?: boolean;
-  pendingCount?: number;
-  fetchedAt: string;
-}
-
-interface FlightFare {
-  flightNumbers: string;
-  departISO: string;
-  arriveISO: string;
-  departTime: string;
-  arriveTime: string;
-  stops: number;
-  stopsText: string;
-  duration: string;
-  goWild: number | null;
-  goWildSeats: string | null;
-  cash: number | null;
-  discountDen: number | null;
-  nextDayArrival: boolean;
-}
-
-interface FaresResponse {
-  flights: FlightFare[];
-  source: "live" | "stale" | "seed" | "error";
-  note?: string;
-  fetchedAt?: string;
-}
-
-interface CalendarDay {
-  date: string;
-  bestGoWild: number | null;
-  bestGoWildSeats: string | null;
-  flightCount: number;
-  status: "ok" | "stale" | "seed" | "pending" | "past";
-}
-
-interface CalendarResponse {
-  origin: string;
-  destination: string;
-  month: string;
-  source: string;
-  days: CalendarDay[];
-  /** True when the server is background-filling stale/pending days. */
-  refreshing?: boolean;
-  pendingCount?: number;
-  fetchedAt: string;
-}
-
-interface Watch {
-  id: string;
-  origin: string;
-  destination: string;
-  /** Metro extension: origin/destination hold the primary member airport;
-   *  these hold the metro code when the trap covers a whole city. */
-  originMetro?: string;
-  destinationMetro?: string;
-  date: string;
-  maxPrice: number;
-  nonstopOnly: boolean;
-  departAfter: number | null;
-  createdAt: string;
-}
-
-/** A flight merged from a (possibly metro) fan-out, tagged with its
- *  ACTUAL origin/destination airports — ORD vs MDW always visible. */
-interface TaggedFlight extends FlightFare {
-  o: string;
-  d: string;
-}
-
-/** Merged route view across every airport pair a place selection covers. */
-interface RouteData {
-  flights: TaggedFlight[];
-  source: DataSource;
-  note?: string;
-  fetchedAt?: string;
-}
-
-/** Merged board across every origin airport a place selection covers. */
-interface MergedScan {
-  origin: string;
-  date: string;
-  source: DataSource;
-  note?: string;
-  entries: (ScanEntry & { origin: string })[];
-  refreshing?: boolean;
-  pendingCount?: number;
-  fetchedAt: string;
-}
-
-/** City line for a place code (airport or metro) in pickers/buttons. */
-function placeCityLine(code: string): string {
-  if (isMetro(code)) return `${METROS[code].name} — all airports`;
-  return AIRPORTS[code] ?? code;
-}
-
-type WatchStatus =
-  | { kind: "checking" }
-  | { kind: "watching"; checkedAt: string; unverified?: boolean }
-  | { kind: "hit"; checkedAt: string; price: number; seats: string | null }
-  | { kind: "past" }
-  | { kind: "error"; checkedAt: string };
-
-interface WatchDraft {
-  origin: string;
-  destination: string;
-  date: string;
-  maxPrice: number;
-  nonstopOnly: boolean;
-  departAfter: number | null;
-}
-
-type PushState =
-  | "checking"
-  | "browser"
-  | "ready"
-  | "subscribed"
-  | "denied"
-  | "unsupported"
-  | "busy";
-
-/* ---------------- Helpers ---------------- */
-
-function fmtDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function money(n: number | null): string {
-  return n == null ? "—" : `$${n.toFixed(2)}`;
-}
-
-/** Whole dollars without cents ($50, not $50.00) — watch caps and chips agree. */
-function moneyWhole(n: number | null): string {
-  if (n == null) return "—";
-  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
-}
-
-function seatsInfo(raw: string | null): { text: string; low: boolean } | null {
-  if (!raw) return null;
-  const m = raw.match(/\d+/);
-  if (m) {
-    const n = parseInt(m[0], 10);
-    return { text: `${n} seat${n === 1 ? "" : "s"} left`, low: n <= 3 };
-  }
-  return { text: raw, low: false };
-}
-
-/** Numeric seat count from a Frontier seats string ("2 Seats Left!"), or null. */
-function seatCount(raw: string | null): number | null {
-  if (!raw) return null;
-  const m = raw.match(/\d+/);
-  return m ? parseInt(m[0], 10) : null;
-}
-
-/** Minutes after midnight from an ISO string ("2026-12-18T06:01:00") or "6:01 AM". */
-function timeToMinutes(iso: string, formatted: string): number | null {
-  if (iso && iso.includes("T")) {
-    const t = iso.slice(11, 16);
-    const [h, m] = t.split(":").map(Number);
-    if (Number.isFinite(h) && Number.isFinite(m)) return h * 60 + m;
-  }
-  const m = formatted.match(/(\d+):(\d+)\s*(AM|PM)/i);
-  if (!m) return null;
-  let h = parseInt(m[1], 10) % 12;
-  if (/PM/i.test(m[3])) h += 12;
-  return h * 60 + parseInt(m[2], 10);
-}
-
-function durationMinutes(duration: string): number {
-  const h = duration.match(/(\d+)\s*h/);
-  const m = duration.match(/(\d+)\s*m/);
-  if (!h && !m) return Infinity;
-  return (h ? parseInt(h[1], 10) * 60 : 0) + (m ? parseInt(m[1], 10) : 0);
-}
-
-function prettyDate(dateStr: string): string {
-  const d = new Date(`${dateStr}T12:00:00`);
-  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-}
-
-function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-}
-
-function bookingUrl(origin: string, destination: string, date: string): string {
-  return `https://booking.flyfrontier.com/Flight/InternalSelect?o1=${origin}&d1=${destination}&dd1=${date}&ADT=1&mon=true&promo=`;
-}
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(base64);
-  const arr = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
-  return arr;
-}
-
-function sourceShort(s: DataSource | undefined | null): string {
-  switch (s) {
-    case "live":
-      return "Live";
-    case "stale":
-    case "seed":
-      return "Last verified";
-    case "mixed":
-      return "Partial";
-    case "error":
-      return "No data";
-    default:
-      return "…";
-  }
-}
-
-const AIRPORT_LIST = Object.entries(AIRPORTS)
-  .map(([code, city]) => ({ code, city }))
-  .sort((a, b) => a.code.localeCompare(b.code));
-
-const PRICE_CHIPS: (number | null)[] = [null, 20, 30, 50, 75];
-const DEPART_CHIPS: { label: string; minutes: number | null }[] = [
-  { label: "Any time", minutes: null },
-  { label: "After 6 AM", minutes: 360 },
-  { label: "After 8:30 AM", minutes: 510 },
-  { label: "After noon", minutes: 720 },
-  { label: "After 5 PM", minutes: 1020 },
+/** Search modes (tabs mirror the reference's Hunt modes; every tab
+ *  here is a working mode, never decoration). */
+const VIEW_MODES: { key: ViewMode; label: string }[] = [
+  { key: "oneway", label: "One-way" },
+  { key: "routefinder", label: "Route Finder" },
+  { key: "calendar", label: "Calendar" },
 ];
-const WATCH_PRICE_CHIPS = [25, 50, 75, 100];
+
+const ALL_FARE_CLASSES: FareClass[] = ["standard", "den", "gowild"];
+
 const DEFAULT_WATCH: Pick<WatchDraft, "maxPrice" | "nonstopOnly" | "departAfter"> = {
   maxPrice: 50,
   nonstopOnly: true,
   departAfter: 510, // After 8:30 AM — his standing rule
 };
+
 const UI_STORAGE_KEY = "gowild-board-ui-v1";
-
-/* ---------------- Icons ---------------- */
-
-function PlaneIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M21.5 15.5v-2l-8.5-5V3.2a1.2 1.2 0 0 0-2 0v5.3l-8.5 5v2l8.5-2.6v5.4l-2.3 1.7v1.5l3.3-1 3.3 1v-1.5l-2.3-1.7v-5.4l8.5 2.6z" />
-    </svg>
-  );
-}
-
-function BellIcon({ size = 19 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 22a2.4 2.4 0 0 0 2.4-2.4H9.6A2.4 2.4 0 0 0 12 22zm7-5.3v1.3H5v-1.3l1.8-1.8V10a5.2 5.2 0 0 1 4-5.1V4a1.2 1.2 0 0 1 2.4 0v.9a5.2 5.2 0 0 1 4 5.1v4.9L19 16.7z" />
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4l-2.35 2.35z" />
-    </svg>
-  );
-}
-
-function SwapIcon() {
-  // Hand-drawn vertical-swap glyph (up arrow + down arrow, stroke-based) —
-  // the old one was the stock Material swap icon rotated 90°, which read as
-  // a sideways horizontal swap and looked pasted-in.
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M7 20V5" />
-      <path d="M4 7.5L7 4.5l3 3" />
-      <path d="M17 4v15" />
-      <path d="M14 16.5l3 3 3-3" />
-    </svg>
-  );
-}
-
-/* ---------------- Push status hook (shared by banner + panel) ---------------- */
-
-function usePushStatus() {
-  const [state, setState] = useState<PushState>("checking");
-  const [msg, setMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-        setState("unsupported");
-        return;
-      }
-      try {
-        await navigator.serviceWorker.register("/sw.js");
-      } catch {
-        /* registration failure surfaces when subscribing */
-      }
-      const standalone =
-        window.matchMedia("(display-mode: standalone)").matches ||
-        (navigator as unknown as { standalone?: boolean }).standalone === true;
-      if (!standalone) {
-        setState("browser");
-        return;
-      }
-      const reg = await navigator.serviceWorker.ready;
-      const existing = await reg.pushManager.getSubscription();
-      setState(existing ? "subscribed" : "ready");
-    })();
-  }, []);
-
-  const subscribe = useCallback(async () => {
-    setState("busy");
-    setMsg(null);
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setState("denied");
-        return;
-      }
-      const keyRes = await fetch("/api/vapid-public-key");
-      if (!keyRes.ok) throw new Error("Alerts aren't set up on the server yet.");
-      const { key } = (await keyRes.json()) as { key: string };
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
-      });
-      const res = await fetch("/api/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sub.toJSON()),
-      });
-      if (!res.ok) throw new Error("Couldn't save your alerts setting. Try again.");
-      setState("subscribed");
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Couldn't turn alerts on. Try again.");
-      setState("ready");
-    }
-  }, []);
-
-  return { state, msg, subscribe };
-}
-
-type PushStatus = ReturnType<typeof usePushStatus>;
 
 /* ---------------- Main ---------------- */
 
@@ -384,7 +38,7 @@ export default function Home() {
   const todayStr = useMemo(() => fmtDate(new Date()), []);
   const [origin, setOrigin] = useState("DFW");
   const [destination, setDestination] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"oneway" | "calendar">("oneway");
+  const [viewMode, setViewMode] = useState<ViewMode>("oneway");
   const [date, setDate] = useState(() => fmtDate(new Date(Date.now() + 24 * 3600 * 1000)));
   const [calMonth, setCalMonth] = useState(() => date.slice(0, 7));
   const [restored, setRestored] = useState(false);
@@ -404,7 +58,13 @@ export default function Home() {
 
   const [nonstopOnly, setNonstopOnly] = useState(false);
   const [maxPrice, setMaxPrice] = useState<number | null>(null);
-  const [departAfter, setDepartAfter] = useState<number | null>(null);
+  /** Departure / arrival time-of-day windows (minutes after midnight,
+   *  0..1439; the full range means "any time"). */
+  const [departWindow, setDepartWindow] = useState<[number, number]>([0, 1439]);
+  const [arriveWindow, setArriveWindow] = useState<[number, number]>([0, 1439]);
+  /** Fare classes the results must offer at least one of (all = off). */
+  const [fareClasses, setFareClasses] = useState<FareClass[]>(ALL_FARE_CLASSES);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortBy, setSortBy] = useState<"price" | "earliest" | "shortest">("price");
 
   const [picker, setPicker] = useState<"origin" | "dest" | "nw-origin" | "nw-dest" | null>(null);
@@ -464,20 +124,28 @@ export default function Home() {
           origin: string;
           destination: string | null;
           date: string;
-          viewMode: "oneway" | "calendar";
+          viewMode: ViewMode;
           nonstopOnly: boolean;
           maxPrice: number | null;
+          /** Legacy single-bound departure filter — migrated into the
+           *  departure window's lower bound on restore. */
           departAfter: number | null;
+          departWindow: [number, number];
+          arriveWindow: [number, number];
+          fareClasses: FareClass[];
           sortBy: "price" | "earliest" | "shortest";
         }>;
         // eslint-disable-next-line react-hooks/set-state-in-effect
         if (s.origin) setOrigin(s.origin);
-        if (s.viewMode) setViewMode(s.viewMode);
+        if (s.viewMode && VIEW_MODES.some((m) => m.key === s.viewMode)) setViewMode(s.viewMode);
         if (s.destination !== undefined) setDestination(s.destination);
         if (s.date && s.date >= fmtDate(new Date())) setDate(s.date);
         if (typeof s.nonstopOnly === "boolean") setNonstopOnly(s.nonstopOnly);
         if (s.maxPrice !== undefined) setMaxPrice(s.maxPrice);
-        if (s.departAfter !== undefined) setDepartAfter(s.departAfter);
+        if (Array.isArray(s.departWindow)) setDepartWindow(s.departWindow);
+        else if (s.departAfter != null) setDepartWindow([s.departAfter, 1439]);
+        if (Array.isArray(s.arriveWindow)) setArriveWindow(s.arriveWindow);
+        if (Array.isArray(s.fareClasses) && s.fareClasses.length > 0) setFareClasses(s.fareClasses);
         if (s.sortBy) setSortBy(s.sortBy);
       }
     } catch {
@@ -491,12 +159,23 @@ export default function Home() {
     try {
       localStorage.setItem(
         UI_STORAGE_KEY,
-        JSON.stringify({ origin, destination, date, viewMode, nonstopOnly, maxPrice, departAfter, sortBy }),
+        JSON.stringify({
+          origin,
+          destination,
+          date,
+          viewMode,
+          nonstopOnly,
+          maxPrice,
+          departWindow,
+          arriveWindow,
+          fareClasses,
+          sortBy,
+        }),
       );
     } catch {
       /* ignore */
     }
-  }, [restored, origin, destination, date, viewMode, nonstopOnly, maxPrice, departAfter, sortBy]);
+  }, [restored, origin, destination, date, viewMode, nonstopOnly, maxPrice, departWindow, arriveWindow, fareClasses, sortBy]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -1082,13 +761,25 @@ export default function Home() {
     (f: FlightFare): boolean => {
       if (nonstopOnly && f.stops !== 0) return false;
       if (maxPrice != null && (f.goWild == null || f.goWild > maxPrice)) return false;
-      if (departAfter != null) {
+      if (fareClasses.length < ALL_FARE_CLASSES.length) {
+        // The flight must offer at least one selected fare class.
+        const offers =
+          (fareClasses.includes("standard") && f.cash != null) ||
+          (fareClasses.includes("den") && f.discountDen != null) ||
+          (fareClasses.includes("gowild") && f.goWild != null);
+        if (!offers) return false;
+      }
+      if (departWindow[0] > 0 || departWindow[1] < 1439) {
         const mins = timeToMinutes(f.departISO, f.departTime);
-        if (mins == null || mins < departAfter) return false;
+        if (mins == null || mins < departWindow[0] || mins > departWindow[1]) return false;
+      }
+      if (arriveWindow[0] > 0 || arriveWindow[1] < 1439) {
+        const mins = timeToMinutes(f.arriveISO, f.arriveTime);
+        if (mins == null || mins < arriveWindow[0] || mins > arriveWindow[1]) return false;
       }
       return true;
     },
-    [nonstopOnly, maxPrice, departAfter],
+    [nonstopOnly, maxPrice, fareClasses, departWindow, arriveWindow],
   );
 
   const sortFlights = useCallback(
@@ -1121,10 +812,16 @@ export default function Home() {
       if (nonstopOnly && !(e.nonstopCount > 0 && (e.bestGoWild == null || e.bestGoWildNonstop)))
         return false;
       if (maxPrice != null && (e.bestGoWild == null || e.bestGoWild > maxPrice)) return false;
-      if (departAfter != null) {
+      if (fareClasses.length < ALL_FARE_CLASSES.length && !fareClasses.includes("gowild")) {
+        // Board entries summarize each route's GoWild situation; with
+        // GoWild deselected, only routes whose best cash fare exists
+        // stay (their flights carry Standard/Den fares).
+        if (e.bestCash == null) return false;
+      }
+      if (departWindow[0] > 0 || departWindow[1] < 1439) {
         if (!e.bestGoWildDepartTime) return false;
         const mins = timeToMinutes("", e.bestGoWildDepartTime);
-        if (mins == null || mins < departAfter) return false;
+        if (mins == null || mins < departWindow[0] || mins > departWindow[1]) return false;
       }
       return true;
     });
@@ -1143,12 +840,45 @@ export default function Home() {
       });
     }
     return list;
-  }, [scan, nonstopOnly, maxPrice, departAfter, sortBy]);
+  }, [scan, nonstopOnly, maxPrice, fareClasses, departWindow, sortBy]);
+
+  /** Route Finder = the everywhere board, GoWild routes only. */
+  const visibleBoardEntries = useMemo(
+    () =>
+      viewMode === "routefinder"
+        ? boardEntries.filter((e) => e.bestGoWild != null)
+        : boardEntries,
+    [boardEntries, viewMode],
+  );
 
   const routeFlights = useMemo(
     () => sortFlights((routeData?.flights ?? []).filter(flightPasses)),
     [routeData, flightPasses, sortFlights],
   );
+
+  /** Active-filter count for the Filters button (the owner's Max
+   *  GoWild price stays visible in the button label when set). */
+  const activeFilterCount =
+    (nonstopOnly ? 1 : 0) +
+    (maxPrice != null ? 1 : 0) +
+    (fareClasses.length < ALL_FARE_CLASSES.length ? 1 : 0) +
+    (departWindow[0] > 0 || departWindow[1] < 1439 ? 1 : 0) +
+    (arriveWindow[0] > 0 || arriveWindow[1] < 1439 ? 1 : 0);
+  const clearFilters = () => {
+    setNonstopOnly(false);
+    setMaxPrice(null);
+    setFareClasses(ALL_FARE_CLASSES);
+    setDepartWindow([0, 1439]);
+    setArriveWindow([0, 1439]);
+  };
+  const toggleFareClass = (fc: FareClass) =>
+    setFareClasses((prev) => {
+      if (prev.includes(fc)) {
+        // Never allow an empty set — that would hide everything.
+        return prev.length > 1 ? prev.filter((c) => c !== fc) : prev;
+      }
+      return [...prev, fc];
+    });
 
   const activeSource: DataSource | undefined = destination ? routeData?.source : scan?.source;
   const updatedAt = destination ? routeData?.fetchedAt : scan?.fetchedAt;
@@ -1315,8 +1045,12 @@ export default function Home() {
         )}
       </section>
 
-      {/* ---------- Search ---------- */}
+      {/* ---------- Search: THE HUNT ---------- */}
       <section className="panel">
+        <div className="hunt-head">
+          <div className="hunt-eyebrow">Frontier GoWild</div>
+          <h2 className="hunt-title">The Hunt</h2>
+        </div>
         <div className="route-fields">
           <button type="button" className="airport-btn" onClick={() => setPicker("origin")}>
             <span className="ab-label">From</span>
@@ -1341,31 +1075,25 @@ export default function Home() {
           </button>
         </div>
 
-        {/* Mode tabs (the reference's ONE-WAY / CALENDAR switch): the
-            month calendar is a first-class mode, not a panel buried
-            under route results. */}
+        {/* Mode tabs (the reference's Hunt modes): a horizontally
+            scrollable pill row — solid orange active pill, plain text
+            otherwise. Every tab is a working mode. */}
         <div className="mode-tabs" role="tablist" aria-label="Search mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "oneway"}
-            className={viewMode === "oneway" ? "active" : ""}
-            onClick={() => setViewMode("oneway")}
-          >
-            One-way
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "calendar"}
-            className={viewMode === "calendar" ? "active" : ""}
-            onClick={() => setViewMode("calendar")}
-          >
-            Calendar
-          </button>
+          {VIEW_MODES.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              role="tab"
+              aria-selected={viewMode === m.key}
+              className={viewMode === m.key ? "active" : ""}
+              onClick={() => setViewMode(m.key)}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
 
-        {viewMode === "oneway" && (
+        {(viewMode === "oneway" || viewMode === "routefinder") && (
         <div style={{ marginTop: 16 }}>
           <div className="date-row">
             {days.map((d) => (
@@ -1387,67 +1115,29 @@ export default function Home() {
         )}
 
         <div className="controls-row">
-          <span className="controls-label" id="nonstop-lbl">
-            Nonstop only
-          </span>
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={nonstopOnly}
-              onChange={(e) => setNonstopOnly(e.target.checked)}
-              aria-labelledby="nonstop-lbl"
-            />
-            <span className="track" />
-          </label>
-        </div>
-      </section>
-
-      {/* ---------- Filters ---------- */}
-      <section className="panel">
-        <div className="filter-group-lbl">Max GoWild price</div>
-        <div className="filter-row">
-          {PRICE_CHIPS.map((p) => (
-            <button
-              key={String(p)}
-              type="button"
-              className={`fchip${maxPrice === p ? " active" : ""}`}
-              onClick={() => setMaxPrice(p)}
-            >
-              {p == null ? "Any price" : `≤ $${p}`}
-            </button>
-          ))}
-        </div>
-        <div className="filter-group-lbl">Departure time</div>
-        <div className="filter-row">
-          {DEPART_CHIPS.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              className={`fchip${departAfter === c.minutes ? " active" : ""}`}
-              onClick={() => setDepartAfter(c.minutes)}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
-        <div className="filter-group-lbl">Sort by</div>
-        <div className="sort-pills" role="tablist" aria-label="Sort results">
-          {(
-            [
-              ["price", "Price"],
-              ["earliest", "Earliest"],
-              ["shortest", "Shortest"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={sortBy === key ? "active" : ""}
-              onClick={() => setSortBy(key)}
-            >
-              {label}
-            </button>
-          ))}
+          <button type="button" className="filters-btn" onClick={() => setFiltersOpen(true)}>
+            Filters
+            {maxPrice != null && <span className="filters-btn-cap">≤ ${maxPrice} GoWild</span>}
+            {activeFilterCount > 0 && <span className="filters-btn-count">{activeFilterCount}</span>}
+          </button>
+          <div className="sort-pills" role="tablist" aria-label="Sort results">
+            {(
+              [
+                ["price", "Price"],
+                ["earliest", "Earliest"],
+                ["shortest", "Shortest"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={sortBy === key ? "active" : ""}
+                onClick={() => setSortBy(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -1488,11 +1178,24 @@ export default function Home() {
         </div>
       )}
 
-      {/* ---------- Results: board mode ---------- */}
-      {!destination && viewMode === "oneway" && (
+      {/* ---------- Results: board mode (One-way Anywhere + Route Finder) ---------- */}
+      {((viewMode === "oneway" && !destination) || viewMode === "routefinder") && (
         <>
+          {viewMode === "routefinder" && (
+            <div className="results-head" style={{ marginTop: 18 }}>
+              <div className="rh-main">
+                <p>
+                  <strong>Route Finder</strong> · every route with GoWild from {origin}
+                </p>
+                <span className="rh-sub">
+                  {visibleBoardEntries.length} route{visibleBoardEntries.length === 1 ? "" : "s"} ·{" "}
+                  {prettyDate(date)} · {scan ? sourceShort(scan.source) : "Loading"}
+                </span>
+              </div>
+            </div>
+          )}
           {scan?.note && scan.source !== "error" && <div className="note">{scan.note}</div>}
-          {scan?.refreshing && boardEntries.length === 0 && scan?.note && (
+          {scan?.refreshing && visibleBoardEntries.length === 0 && scan?.note && (
             <div className="note">{scan.note}</div>
           )}
           {scanError && <div className="err">{scanError}</div>}
@@ -1510,7 +1213,7 @@ export default function Home() {
               </div>
             </div>
           )}
-          {((scanLoading && !scan) || (scan?.refreshing && boardEntries.length === 0)) && (
+          {((scanLoading && !scan) || (scan?.refreshing && visibleBoardEntries.length === 0)) && (
             <div className="flight-card-list" style={{ marginTop: 24 }}>
               {[0, 1].map((i) => (
                 <div className="flight-card flight-card-skeleton" key={i} aria-hidden="true">
@@ -1527,9 +1230,9 @@ export default function Home() {
               ))}
             </div>
           )}
-          {boardEntries.length > 0 && (
+          {visibleBoardEntries.length > 0 && (
             <div className="flight-card-list" style={{ marginTop: 24 }}>
-              {boardEntries.map((e) => {
+              {visibleBoardEntries.map((e) => {
                 const eKey = `${e.origin}|${e.destination}`;
                 return (
                   <DestCard
@@ -1564,11 +1267,12 @@ export default function Home() {
               })}
             </div>
           )}
-          {scan && boardEntries.length === 0 && scan.source !== "error" && !scan.refreshing && (
+          {scan && visibleBoardEntries.length === 0 && scan.source !== "error" && !scan.refreshing && (
             <div className="filtered-empty">
               <span className="big">Nothing in the trap</span>
-              No fares fit those filters. Loosen the price cap or shift a
-              day — the cheap seats usually land the day before departure.
+              {viewMode === "routefinder"
+                ? "No route from here is showing GoWild for this date yet. GoWild seats usually land the day before departure — check back, or set a trap and let it come to you."
+                : "No fares fit those filters. Loosen the price cap or shift a day — the cheap seats usually land the day before departure."}
             </div>
           )}
         </>
@@ -1666,6 +1370,108 @@ export default function Home() {
       </div>
 
       {/* ---------- Sheets ---------- */}
+      {filtersOpen && (
+        <div className="sheet-backdrop" onClick={() => setFiltersOpen(false)}>
+          <div
+            className="sheet filters-sheet"
+            role="dialog"
+            aria-label="Filters"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="filters-head">
+              <h3>Filters</h3>
+              <button
+                type="button"
+                className="sheet-x"
+                aria-label="Close filters"
+                onClick={() => setFiltersOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="fw-group">
+              <div className="fw-label">Fares</div>
+              <div className="fare-seg">
+                {(
+                  [
+                    ["standard", "Standard", "seg-std"],
+                    ["den", "Discount Den", "seg-den"],
+                    ["gowild", "GoWild", "seg-gw"],
+                  ] as const
+                ).map(([key, label, cls]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`fare-seg-btn ${cls}${fareClasses.includes(key) ? " on" : ""}`}
+                    aria-pressed={fareClasses.includes(key)}
+                    onClick={() => toggleFareClass(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="fw-hint">Results must offer at least one selected fare.</div>
+            </div>
+
+            <div className="fw-group">
+              <div className="fw-head">
+                <span>Nonstop only</span>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={nonstopOnly}
+                    onChange={(e) => setNonstopOnly(e.target.checked)}
+                    aria-label="Nonstop only"
+                  />
+                  <span className="track" />
+                </label>
+              </div>
+            </div>
+
+            <RangeWindow
+              label="Departure time"
+              lo={departWindow[0]}
+              hi={departWindow[1]}
+              onChange={(lo, hi) => setDepartWindow([lo, hi])}
+            />
+            <RangeWindow
+              label="Arrival time"
+              lo={arriveWindow[0]}
+              hi={arriveWindow[1]}
+              onChange={(lo, hi) => setArriveWindow([lo, hi])}
+            />
+
+            <div className="fw-group">
+              <div className="fw-head">
+                <span>Max GoWild price</span>
+                <span className="fw-val">{maxPrice == null ? "Any price" : `≤ $${maxPrice}`}</span>
+              </div>
+              <input
+                type="range"
+                className="slider-single"
+                min={10}
+                max={200}
+                step={5}
+                value={maxPrice ?? 200}
+                aria-label="Max GoWild price"
+                style={{
+                  background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${(((maxPrice ?? 200) - 10) / 190) * 100}%, #262626 ${(((maxPrice ?? 200) - 10) / 190) * 100}%)`,
+                }}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setMaxPrice(v >= 200 ? null : v);
+                }}
+              />
+            </div>
+
+            <button type="button" className="clear-all-btn" onClick={clearFilters}>
+              Clear all
+            </button>
+          </div>
+        </div>
+      )}
+
       {picker && (
         <AirportPicker
           title={
@@ -1766,1038 +1572,3 @@ export default function Home() {
   );
 }
 
-/* ---------------- Watch rule fields (shared by both sheets) ---------------- */
-
-function WatchRuleFields({
-  draft,
-  onChange,
-}: {
-  draft: WatchDraft;
-  onChange: (d: WatchDraft) => void;
-}) {
-  return (
-    <>
-      <div className="filter-row" style={{ marginTop: 12 }}>
-        {WATCH_PRICE_CHIPS.map((p) => (
-          <button
-            key={p}
-            type="button"
-            className={`fchip${draft.maxPrice === p ? " active" : ""}`}
-            onClick={() => onChange({ ...draft, maxPrice: p })}
-          >
-            ${p}
-          </button>
-        ))}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12 }}>
-        <span style={{ color: "var(--muted)", fontSize: 14, fontWeight: 600 }}>Max $</span>
-        <input
-          type="number"
-          inputMode="decimal"
-          min={1}
-          max={10000}
-          value={draft.maxPrice}
-          onChange={(e) =>
-            onChange({ ...draft, maxPrice: Math.max(0, Number(e.target.value) || 0) })
-          }
-          className="sheet-search"
-          style={{ flex: 1 }}
-          aria-label="Max price in dollars"
-        />
-      </div>
-      <div className="controls-row">
-        <span className="controls-label">Nonstop only</span>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={draft.nonstopOnly}
-            onChange={(e) => onChange({ ...draft, nonstopOnly: e.target.checked })}
-            aria-label="Nonstop only"
-          />
-          <span className="track" />
-        </label>
-      </div>
-      <div className="filter-group-lbl">Depart after</div>
-      <div className="filter-row">
-        {DEPART_CHIPS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            className={`fchip${draft.departAfter === c.minutes ? " active" : ""}`}
-            onClick={() => onChange({ ...draft, departAfter: c.minutes })}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
-    </>
-  );
-}
-
-/* ---------------- Alert sheet ---------------- */
-
-function WatchSheet({
-  title,
-  subtitle,
-  draft,
-  onChange,
-  error,
-  saving,
-  onSave,
-  onCancel,
-  onDateTap,
-}: {
-  title: string;
-  subtitle: string;
-  draft: WatchDraft;
-  onChange: (d: WatchDraft) => void;
-  error: string | null;
-  saving: boolean;
-  onSave: () => void;
-  onCancel: () => void;
-  onDateTap: () => void;
-}) {
-  return (
-    <div className="sheet-backdrop" onClick={onCancel}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Create fare watch">
-        <div className="sheet-grip" />
-        <h3>{title}</h3>
-        <button
-          type="button"
-          onClick={onDateTap}
-          style={{
-            background: "none",
-            border: "none",
-            padding: 0,
-            textAlign: "left",
-            cursor: "pointer",
-            color: "var(--muted)",
-            fontSize: 13.5,
-            lineHeight: 1.55,
-          }}
-        >
-          {subtitle} <span style={{ color: "var(--accent)", fontWeight: 700 }}>Change day</span>
-        </button>
-        <WatchRuleFields draft={draft} onChange={onChange} />
-        {error && <div className="err">{error}</div>}
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={onSave}
-          disabled={saving || draft.maxPrice <= 0}
-        >
-          {saving ? "Setting…" : "Set the trap"}
-        </button>
-        <button type="button" className="sheet-cancel" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------- Watch card (reference alert-card anatomy) ---------------- */
-
-function WatchCard({
-  watch: w,
-  status: st,
-  onOpen,
-  onDelete,
-}: {
-  watch: Watch;
-  status: WatchStatus | undefined;
-  onOpen: () => void;
-  onDelete: () => void;
-}) {
-  const isHit = st?.kind === "hit";
-  const dateTag = new Date(`${w.date}T12:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-  const chip: { cls: string; label: string } =
-    st?.kind === "hit"
-      ? { cls: "status-chip-good", label: "Matched" }
-      : st?.kind === "watching"
-        ? st.unverified
-          ? { cls: "status-chip-warn", label: "Unverified" }
-          : { cls: "", label: "Watching" }
-        : st?.kind === "error"
-          ? { cls: "status-chip-bad", label: "Check failed" }
-          : st?.kind === "past"
-            ? { cls: "", label: "Passed" }
-            : { cls: "", label: "Checking" };
-
-  const statusLine =
-    !st || st.kind === "checking"
-      ? "Armed · checking now…"
-      : st.kind === "hit"
-        ? `Hit at ${clockTime(st.checkedAt)} — book it before it blinks`
-        : st.kind === "watching"
-          ? st.unverified
-            ? `Armed · checked ${clockTime(st.checkedAt)} · no live prices right now`
-            : `Armed · checked ${clockTime(st.checkedAt)} · nothing yet`
-          : st.kind === "error"
-            ? "Armed · couldn't check just now"
-            : "Date passed";
-
-  const departLabel =
-    w.departAfter != null
-      ? (DEPART_CHIPS.find((c) => c.minutes === w.departAfter)?.label ??
-        `After ${Math.floor(w.departAfter / 60)}:${String(w.departAfter % 60).padStart(2, "0")}`)
-      : null;
-
-  const hitSeats = isHit ? seatsInfo(st.seats) : null;
-
-  // Metro traps display the metro code big, member airports underneath.
-  const oCode = w.originMetro ?? w.origin;
-  const dCode = w.destinationMetro ?? w.destination;
-  const oSub = w.originMetro
-    ? METROS[w.originMetro].members.join(" · ")
-    : (AIRPORTS[w.origin] ?? "");
-  const dSub = w.destinationMetro
-    ? METROS[w.destinationMetro].members.join(" · ")
-    : (AIRPORTS[w.destination] ?? "");
-
-  return (
-    <article className={`alert-card${isHit ? " alert-card-hot" : ""}`}>
-      <div className="alert-card-head">
-        <div className="alert-card-id">
-          <span className="alert-date-tag">{dateTag}</span>
-          <span className={`status-chip ${chip.cls}`}>{chip.label}</span>
-        </div>
-        <div className="alert-headline-fare">
-          {isHit ? (
-            <>
-              <strong className="fare-price-gowild">{price(st.price)}</strong>
-              <span>GoWild</span>
-            </>
-          ) : (
-            <>
-              <strong>≤ {moneyWhole(w.maxPrice)}</strong>
-              <span>Trap cap</span>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="alert-meta-row">
-        <span className="alert-meta-chips">
-          <span className="alert-chip">{w.nonstopOnly ? "Nonstop only" : "Any stops"}</span>
-          {departLabel && <span className="alert-chip">{departLabel}</span>}
-        </span>
-        {hitSeats && <span className="alert-chip alert-chip-seats">{hitSeats.text}</span>}
-      </div>
-
-      <div
-        className="alert-route flight-route"
-        role="button"
-        tabIndex={0}
-        onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") onOpen();
-        }}
-        aria-label={`See flights for ${oCode} to ${dCode} on ${prettyDate(w.date)}`}
-      >
-        <div className="flight-endpoint">
-          <strong>{oCode}</strong>
-          <span>{oSub}</span>
-        </div>
-        <div className="flight-path" aria-hidden="true">
-          <span className="flight-path-track">
-            <span className="flight-path-plane">
-              <PlaneIcon size={17} />
-            </span>
-          </span>
-          <div className="flight-path-label">
-            <span className="flight-path-nonstop">{prettyDate(w.date)}</span>
-          </div>
-        </div>
-        <div className="flight-endpoint flight-endpoint-arr">
-          <strong>{dCode}</strong>
-          <span>{dSub}</span>
-        </div>
-      </div>
-
-      <div className="alert-statbar">
-        <div className="alert-stats">
-          <span className="flight-stat">{statusLine}</span>
-        </div>
-        <div className="alert-actions">
-          {isHit && (
-            <a
-              className="book-button"
-              href={bookingUrl(w.origin, w.destination, w.date)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Book
-            </a>
-          )}
-          <button
-            type="button"
-            className="alert-card-delete"
-            onClick={onDelete}
-            aria-label={`Delete trap ${oCode} to ${dCode}`}
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-/* ---------------- Destination card (board mode) ---------------- */
-
-function DestCard({
-  entry: e,
-  origin,
-  date,
-  open,
-  onToggle,
-  flights,
-  routeLoading,
-  routeNote,
-  routeSource,
-  onAlert,
-}: {
-  entry: ScanEntry;
-  origin: string;
-  date: string;
-  open: boolean;
-  onToggle: () => void;
-  flights: TaggedFlight[];
-  routeLoading: boolean;
-  routeNote?: string;
-  routeSource?: DataSource;
-  onAlert: (destination: string, date: string, currentGoWild: number | null) => void;
-}) {
-  const seats = seatsInfo(e.bestGoWildSeats);
-  const gwSeats = seatCount(e.bestGoWildSeats);
-  return (
-    <article className={`dest-card${open ? " open" : ""}`}>
-      <button type="button" className="dest-card-main" onClick={onToggle} aria-expanded={open}>
-        <span className="dest-card-top">
-          <span>
-            {origin} → {e.destination}
-          </span>
-          <span>{longDate(date)}</span>
-        </span>
-        {/* Price dominates the tile (the reference's hierarchy) — the
-            destination name is a condensed line under it, not the hero. */}
-        <span className="dest-card-fare">
-          {e.bestGoWild != null ? (
-            <span className="flight-headline-fare">
-              <strong className="fare-price-gowild">{price(e.bestGoWild)}</strong>
-              <span className="fare-price-gowild">GoWild</span>
-              {(gwSeats != null || seats) && (
-                <small className="seats-green">
-                  {gwSeats != null ? `Seats: ${gwSeats}` : seats!.text}
-                </small>
-              )}
-            </span>
-          ) : e.bestCash != null ? (
-            <span className="flight-headline-fare">
-              <strong className="fare-price-standard">{price(e.bestCash)}</strong>
-              <span className="fare-price-standard">Standard</span>
-              <small>No GoWild seats</small>
-            </span>
-          ) : (
-            <span className="gw-none">No fares yet</span>
-          )}
-          <span
-            className="details-chevron"
-            style={open ? { transform: "rotate(180deg)" } : undefined}
-            aria-hidden="true"
-          >
-            <ChevronIcon />
-          </span>
-        </span>
-        <span className="dest-card-name">
-          <span className="dest-card-code">{e.destination}</span>
-          <span className="dest-card-city">{e.city}</span>
-        </span>
-        <span className="dest-card-meta">
-          <span className={e.nonstopCount > 0 ? "res-good" : ""}>
-            {e.nonstopCount > 0 ? `${e.nonstopCount} nonstop` : "Connecting only"}
-          </span>
-          <span>
-            {e.flightCount} flight{e.flightCount === 1 ? "" : "s"}
-          </span>
-          {e.bestGoWildDepartTime && <span>GoWild departs {e.bestGoWildDepartTime}</span>}
-          {e.bestGoWild != null && e.bestCash != null && (
-            <span>Cash {money(e.bestCash)}</span>
-          )}
-        </span>
-      </button>
-
-      {open && (
-        <div className="dest-expand-2">
-          <div className="dest-expand-head">
-            <span className="rh-sub">
-              {prettyDate(date)} · {origin} → {e.destination}
-            </span>
-            <button type="button" className="alert-btn small" onClick={() => onAlert(e.destination, date, e.bestGoWild)}>
-              <BellIcon size={14} /> Trap it
-            </button>
-          </div>
-          {routeLoading && (
-            <div aria-hidden="true" style={{ padding: "8px 0" }}>
-              <div className="sk" style={{ width: "70%", height: 24 }} />
-              <div className="sk sk-line" style={{ width: "45%", marginTop: 12 }} />
-            </div>
-          )}
-          {routeNote && <div className="note">{routeNote}</div>}
-          {!routeLoading && flights.length === 0 && routeSource !== "error" && !routeNote && (
-            <div className="note">No flights match the current filters for this route.</div>
-          )}
-          {flights.length > 0 && (
-            <div className="flight-card-list" style={{ marginTop: 10 }}>
-              {flights.map((f, i) => (
-                <FlightCard
-                  key={i}
-                  flight={f}
-                  date={date}
-                  tag={
-                    f.goWild != null &&
-                    f.goWild === Math.min(...flights.map((x) => x.goWild ?? Infinity))
-                      ? "Cheapest GoWild"
-                      : undefined
-                  }
-                  onAlert={() => onAlert(e.destination, date, f.goWild)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-/* ---------------- Flight card (reference anatomy) ---------------- */
-
-/** Whole-dollar hero price like the reference cards ($16, not $16.00);
- *  cents stay exact when the fare has them ($15.50). */
-function price(n: number): string {
-  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
-}
-
-function longDate(dateStr: string): string {
-  return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function arriveLabel(f: FlightFare): string {
-  const d = new Date(f.arriveISO);
-  if (Number.isNaN(d.getTime())) return "";
-  return `Arrives ${d.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
-}
-
-/** Sentence-case stops clause for the card's depart/arrive sentence. */
-function stopsSentence(f: FlightFare): string {
-  const t = (f.stopsText || "").trim();
-  if (t) return /nonstop/i.test(t) ? "Nonstop." : `${t}.`;
-  return f.stops === 0 ? "Nonstop." : `${f.stops} stop${f.stops === 1 ? "" : "s"}.`;
-}
-
-function ClockIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  );
-}
-
-function CalIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
-
-type FareKind = "gowild" | "discount-den" | "standard";
-
-const FARE_KIND_LABEL: Record<FareKind, string> = {
-  gowild: "GoWild",
-  "discount-den": "Discount Den",
-  standard: "Standard",
-};
-
-function FlightCard({
-  flight: f,
-  date,
-  tag,
-  onAlert,
-}: {
-  /** Tagged with its ACTUAL airports (f.o / f.d) — metro merges depend on it. */
-  flight: TaggedFlight;
-  date: string;
-  tag?: string;
-  onAlert: () => void;
-}) {
-  const origin = f.o;
-  const destination = f.d;
-  const [expanded, setExpanded] = useState(false);
-  const gwSeats = seatCount(f.goWildSeats);
-  const gwSeatsRaw = seatsInfo(f.goWildSeats);
-
-  // Headline fare: GoWild when it exists, else the cheapest bookable fare,
-  // labelled and coloured by its own class — the reference card's rule.
-  const headline: { kind: FareKind; value: number } | null =
-    f.goWild != null
-      ? { kind: "gowild", value: f.goWild }
-      : f.discountDen != null
-        ? { kind: "discount-den", value: f.discountDen }
-        : f.cash != null
-          ? { kind: "standard", value: f.cash }
-          : null;
-
-  const headlineSmall =
-    headline?.kind === "gowild"
-      ? gwSeats != null
-        ? `Seats: ${gwSeats}`
-        : gwSeatsRaw
-          ? gwSeatsRaw.text
-          : "Pass fare"
-      : headline
-        ? "No GoWild seats"
-        : "";
-
-  const fareCell = (
-    kind: FareKind,
-    value: number | null,
-    sub: string,
-  ) => (
-    <div className={`fare-detail fare-detail-${kind}`}>
-      <span>{FARE_KIND_LABEL[kind]}</span>
-      {value != null ? (
-        <strong className={`fare-price-${kind}`}>{price(value)}</strong>
-      ) : (
-        <strong className="fd-none">{kind === "gowild" ? "No GoWild" : "—"}</strong>
-      )}
-      <small>{sub}</small>
-    </div>
-  );
-
-  return (
-    <article className={`flight-card${expanded ? " is-expanded" : ""}`}>
-      <div className="flight-card-head">
-        <div className="flight-option">
-          {tag && <span className="flight-option-tag">{tag}</span>}
-          <span className="flight-option-date">{longDate(date)}</span>
-        </div>
-        {headline && (
-          <div className="flight-headline-fare">
-            <strong className={`fare-price-${headline.kind}`}>{price(headline.value)}</strong>
-            <span className={`fare-price-${headline.kind}`}>{FARE_KIND_LABEL[headline.kind]}</span>
-            {headlineSmall && (
-              <small className={headline.kind === "gowild" ? "seats-green" : undefined}>
-                {headlineSmall}
-              </small>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* The reference card's body is ONE sentence — departs/arrives/stops —
-          not a big-times route row. The times live here and in Details. */}
-      <p className="flight-sentence">
-        Departs {f.departTime} from {origin}, arrives {f.arriveTime} in {destination}
-        {f.nextDayArrival ? " (+1 day)" : ""}. {stopsSentence(f)}
-      </p>
-
-      <div className="flight-statbar">
-        <div className="flight-stats">
-          <span className="flight-stat">
-            <ClockIcon />
-            {f.duration}
-          </span>
-          <span className={`flight-stat flight-stat-stops ${f.stops === 0 ? "res-good" : "res-warn"}`}>
-            <span className="flight-stat-dot" aria-hidden="true" />
-            {f.stops === 0 ? "Nonstop" : f.stopsText}
-          </span>
-          <span className="flight-stat">
-            <CalIcon />
-            {f.flightNumbers}
-          </span>
-        </div>
-        <div className="flight-actions">
-          <button
-            type="button"
-            className="details-button"
-            onClick={() => setExpanded((x) => !x)}
-            aria-expanded={expanded}
-            aria-label={`Details for flight ${f.flightNumbers}`}
-          >
-            <span className="details-chevron">
-              <ChevronIcon />
-            </span>
-          </button>
-          <button
-            type="button"
-            className="alert-bell-button"
-            onClick={onAlert}
-            aria-label={`Set a trap for flight ${f.flightNumbers}`}
-            title="Trap it"
-          >
-            <BellIcon size={17} />
-          </button>
-          <a
-            className="book-link"
-            href={bookingUrl(origin, destination, date)}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Book ${origin} to ${destination} on Frontier`}
-          >
-            Book
-          </a>
-        </div>
-      </div>
-
-      {expanded && (
-        <div className="flight-card-details">
-          <div className="fare-breakdown">
-            {fareCell(
-              "gowild",
-              f.goWild,
-              f.goWild == null
-                ? "No pass seats"
-                : gwSeats != null
-                  ? `Seats: ${gwSeats}`
-                  : gwSeatsRaw
-                    ? gwSeatsRaw.text
-                    : "Pass fare",
-            )}
-            {fareCell("discount-den", f.discountDen, "Members fare")}
-            {fareCell("standard", f.cash, "Regular fare")}
-          </div>
-          <div className="segment-breakdown">
-            <div className="segment-breakdown-head">
-              <span>Flights</span>
-              <strong>{f.duration}</strong>
-            </div>
-            <div className="segment-group">
-              <div className="segment-row">
-                <div>
-                  <strong>
-                    {origin} to {destination}
-                  </strong>
-                  <span>
-                    Flight {f.flightNumbers}
-                    {f.stops > 0 ? ` · ${f.stopsText}` : ""}
-                  </span>
-                </div>
-                <div>
-                  <strong>
-                    {f.departTime} - {f.arriveTime}
-                  </strong>
-                  {f.nextDayArrival && <span>{arriveLabel(f)}</span>}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
-/* ---------------- Calendar ---------------- */
-
-function CalendarPanel({
-  origin,
-  destination,
-  month,
-  onMonthChange,
-  calendar,
-  loading,
-  error,
-  onRetry,
-  selectedDate,
-  onPickDay,
-  todayStr,
-}: {
-  origin: string;
-  destination: string;
-  month: string;
-  onMonthChange: (m: string) => void;
-  calendar: CalendarResponse | null;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-  selectedDate: string;
-  onPickDay: (d: string) => void;
-  todayStr: string;
-}) {
-  const [y, m] = month.split("-").map(Number);
-  const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  const monthName = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
-    month: "long",
-    timeZone: "UTC",
-  });
-  const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-  const dayCount = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const byDate = new Map((calendar?.days ?? []).map((d) => [d.date, d]));
-  const showSkeleton = loading && (!calendar || calendar.month !== month);
-
-  const shiftMonth = (delta: number) => {
-    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-    onMonthChange(
-      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
-    );
-  };
-  const currentMonth = todayStr.slice(0, 7);
-  const maxMonth = (() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 3);
-    return fmtDate(d).slice(0, 7);
-  })();
-
-  const cells: (number | null)[] = [
-    ...Array<null>(firstDow).fill(null),
-    ...Array.from({ length: dayCount }, (_, i) => i + 1),
-  ];
-
-  const priceClass = (p: number) => (p <= 20 ? "g1" : p <= 35 ? "g2" : p <= 55 ? "g3" : "g4");
-
-  return (
-    <section className="panel">
-      <div className="cal-head">
-        <button type="button" className="cal-nav" onClick={() => shiftMonth(-1)} disabled={month <= currentMonth} aria-label="Previous month">
-          ‹
-        </button>
-        <h3>
-          {origin} → {destination} · {monthLabel}
-        </h3>
-        <button type="button" className="cal-nav" onClick={() => shiftMonth(1)} disabled={month >= maxMonth} aria-label="Next month">
-          ›
-        </button>
-      </div>
-      {loading && <div className="cal-status">Loading {monthName} prices…</div>}
-      {!loading && calendar?.refreshing && (
-        <div className="cal-status">
-          Refreshing… still sweeping some days in {monthName} — prices fill
-          in on their own.
-        </div>
-      )}
-      {error && !calendar && (
-        <div className="err" style={{ marginTop: 0, marginBottom: 10 }}>
-          {error}
-          <div>
-            <button type="button" className="alert-btn retry-btn" onClick={onRetry}>
-              Retry
-            </button>
-          </div>
-        </div>
-      )}
-      <div className="cal-grid">
-        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
-          <div className="cal-dow" key={i}>
-            {d}
-          </div>
-        ))}
-        {cells.map((dom, i) => {
-          if (dom == null) return <div className="cal-day blank" key={i} />;
-          const dateStr = `${month}-${String(dom).padStart(2, "0")}`;
-          const day = byDate.get(dateStr);
-          const isPast = dateStr < todayStr;
-          const fetched =
-            day && (day.status === "ok" || day.status === "stale");
-          const cls = [
-            "cal-day",
-            isPast ? "past" : "",
-            showSkeleton ? "loading" : "",
-            day?.status === "seed" ? "seed" : "",
-            fetched && day.flightCount === 0 ? "noflights" : "",
-            day?.bestGoWild != null ? priceClass(day.bestGoWild) : "",
-            dateStr === selectedDate ? "selected" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <button
-              key={i}
-              type="button"
-              className={cls}
-              disabled={isPast}
-              onClick={() => onPickDay(dateStr)}
-              aria-label={`${prettyDate(dateStr)}${day?.bestGoWild != null ? `, GoWild ${money(day.bestGoWild)}` : ""}`}
-            >
-              <span className="cd-num">{dom}</span>
-              {showSkeleton ? (
-                <span className="cd-none">&nbsp;</span>
-              ) : day?.bestGoWild != null ? (
-                <span className="cd-price">${Math.round(day.bestGoWild)}</span>
-              ) : fetched && day.flightCount > 0 ? (
-                <span className="cd-none">—</span>
-              ) : day && day.status === "seed" ? (
-                <span className="cd-none">—</span>
-              ) : day && day.status === "pending" ? (
-                <span className="cd-none">…</span>
-              ) : (
-                <span className="cd-none">&nbsp;</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <div className="cal-legend">
-        Green = cheapest GoWild that day (darker is cheaper). — means flights
-        run but no GoWild yet. … means that day is still being fetched — it
-        fills in on its own. A dashed border means older verified prices.
-        Tap a day to see its flights, then tap Trap it and we keep watch
-        it for you.
-      </div>
-    </section>
-  );
-}
-
-/* ---------------- Airport picker sheet ---------------- */
-
-function AirportPicker({
-  title,
-  allowAnywhere,
-  current,
-  onClose,
-  onPick,
-}: {
-  title: string;
-  allowAnywhere: boolean;
-  current: string | null;
-  onClose: () => void;
-  onPick: (code: string | null) => void;
-}) {
-  const [q, setQ] = useState("");
-  const query = q.trim().toLowerCase();
-  const list = AIRPORT_LIST.filter(
-    (a) => !query || a.code.toLowerCase().includes(query) || a.city.toLowerCase().includes(query),
-  );
-  const metroMatches = METRO_LIST.filter(
-    (m) =>
-      !query ||
-      m.name.toLowerCase().includes(query) ||
-      m.code.toLowerCase().includes(query) ||
-      m.members.some((c) => c.toLowerCase().includes(query)),
-  );
-  const home = list.filter((a) => ORIGINS.some((o) => o.code === a.code));
-  const rest = list.filter((a) => !ORIGINS.some((o) => o.code === a.code));
-  const groups: { label: string | null; items: typeof list }[] = query
-    ? [{ label: null, items: list }]
-    : [
-        { label: "Home airports", items: home },
-        { label: "All airports", items: rest },
-      ];
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
-        <div className="sheet-grip" />
-        <h3>{title}</h3>
-        <input
-          className="sheet-search"
-          placeholder="Search city or airport code"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          autoFocus
-        />
-        <div className="sheet-list">
-          {allowAnywhere && !query && (
-            <button type="button" className="sheet-item anywhere" onClick={() => onPick(null)}>
-              <span className="si-code">Anywhere</span>
-              <span className="si-city">Every destination</span>
-              {current === null && <span className="si-check">✓</span>}
-            </button>
-          )}
-          {metroMatches.length > 0 && (
-            <div>
-              {!query && <div className="sheet-group-lbl">Cities — all airports</div>}
-              {metroMatches.map((m) => (
-                <button
-                  key={m.code}
-                  type="button"
-                  className="sheet-item metro"
-                  onClick={() => onPick(m.code)}
-                >
-                  <span className="si-code">{m.code}</span>
-                  <span className="si-city">
-                    {m.name} — all airports · {m.members.join(", ")}
-                  </span>
-                  {current === m.code && <span className="si-check">✓</span>}
-                </button>
-              ))}
-            </div>
-          )}
-          {groups.map((g) => (
-            <div key={g.label ?? "all"}>
-              {g.label && g.items.length > 0 && <div className="sheet-group-lbl">{g.label}</div>}
-              {g.items.map((a) => (
-                <button key={a.code} type="button" className="sheet-item" onClick={() => onPick(a.code)}>
-                  <span className="si-code">{a.code}</span>
-                  <span className="si-city">{a.city}</span>
-                  {current === a.code && <span className="si-check">✓</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-          {list.length === 0 && <div className="note">No airports match “{q}”.</div>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------- Alerts banner (top) + panel (bottom) ---------------- */
-
-function AlertsBanner({ push }: { push: PushStatus }) {
-  const { state, subscribe } = push;
-  if (state === "checking") return null;
-  if (state === "subscribed") {
-    return (
-      <div className="alerts-banner on">
-        <span aria-hidden="true">✓</span>
-        <span>Alerts on — we buzz this phone the second a trap hits.</span>
-      </div>
-    );
-  }
-  if (state === "browser") {
-    return (
-      <div className="alerts-banner">
-        <span className="ab-text">
-          <b>One quick install for alerts:</b> tap Share in Safari, choose{" "}
-          <b>Add to Home Screen</b>, then open GoWild from the icon.
-        </span>
-      </div>
-    );
-  }
-  if (state === "unsupported") {
-    return (
-      <div className="alerts-banner">
-        <span className="ab-text">
-          This browser can&apos;t do push alerts. On iPhone, open this page in
-          Safari, add it to your Home Screen, then open it from the icon.
-        </span>
-      </div>
-    );
-  }
-  if (state === "denied") {
-    return (
-      <div className="alerts-banner">
-        <span className="ab-text">
-          Notifications are off for <b>GoWild</b>. Turn them on in iPhone
-          Settings → Notifications → GoWild, then reopen the app.
-        </span>
-      </div>
-    );
-  }
-  // ready | busy
-  return (
-    <div className="alerts-banner">
-      <span className="ab-text">
-        <b>Alerts are off.</b> Turn them on and your traps buzz this phone
-        the second a seat opens.
-      </span>
-      <button
-        type="button"
-        className="btn-primary"
-        onClick={() => void subscribe()}
-        disabled={state === "busy"}
-      >
-        {state === "busy" ? "Turning on…" : "Turn on alerts"}
-      </button>
-    </div>
-  );
-}
-
-function NotifyPanel({ push }: { push: PushStatus }) {
-  const { state, msg, subscribe } = push;
-
-  return (
-    <section className="panel">
-      <div className="alerts-head">
-        <span style={{ color: "var(--accent)", display: "flex" }}>
-          <BellIcon />
-        </span>
-        <h2>Alerts</h2>
-      </div>
-
-      {state === "checking" && <div className="alerts-body">Checking this device…</div>}
-
-      {state === "unsupported" && (
-        <div className="alerts-body">
-          This browser can&apos;t do push alerts. On iPhone, open this page in
-          Safari, add it to your Home Screen, then open it from the icon.
-        </div>
-      )}
-
-      {state === "browser" && (
-        <div className="alerts-body">
-          <b>One quick install:</b> tap Share in Safari, choose{" "}
-          <b>Add to Home Screen</b>, then open GoWild from the icon. iPhone
-          only allows alerts for installed web apps.
-        </div>
-      )}
-
-      {(state === "ready" || state === "busy") && (
-        <>
-          <div className="alerts-body">
-            Turn alerts on and your traps buzz this phone the second a
-            GoWild seat opens.
-          </div>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => void subscribe()}
-            disabled={state === "busy"}
-          >
-            {state === "busy" ? "Turning on…" : "Turn on alerts"}
-          </button>
-        </>
-      )}
-
-      {state === "subscribed" && (
-        <div className="alerts-on">
-          <span aria-hidden="true">✓</span>
-          <span>Alerts on. This phone is locked in.</span>
-        </div>
-      )}
-
-      {state === "denied" && (
-        <div className="alerts-body">
-          Notifications are off for this app. To fix it: iPhone Settings →
-          Notifications → GoWild → Allow Notifications, then reopen the app
-          and try again.
-        </div>
-      )}
-
-      {msg && state !== "subscribed" && <div className="err">{msg}</div>}
-    </section>
-  );
-}

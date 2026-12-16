@@ -566,30 +566,57 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Mode tabs (ONE-WAY / CALENDAR) ---------- */
 
+/* The Hunt header — the reference's eyebrow + huge condensed headline. */
+.hunt-head { margin-bottom: 14px; }
+.hunt-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.hunt-title {
+  font-family: var(--font-display);
+  font-size: clamp(44px, 11vw, 58px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--text);
+  margin-top: 4px;
+}
+
+/* Mode tabs: the reference's scrollable pill row — active tab is a
+   solid orange pill with black text; inactive tabs are plain text. */
 .mode-tabs {
   display: flex;
-  gap: 6px;
-  margin-top: 14px;
+  gap: 4px;
+  margin-top: 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
+.mode-tabs::-webkit-scrollbar { display: none; }
 .mode-tabs button {
-  flex: 1;
-  min-height: 46px;
-  padding: 8px 10px;
-  background: rgba(var(--overlay-rgb), 0.04);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 9px 18px;
+  background: transparent;
+  border: none;
+  border-radius: 9px;
   color: var(--muted);
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.16s, color 0.16s, border-color 0.16s;
+  transition: background 0.16s, color 0.16s;
 }
 .mode-tabs button.active {
   background: var(--accent-fill);
-  border-color: var(--accent-fill);
   color: var(--on-accent);
 }
 
@@ -1476,3 +1503,203 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   .fare-detail small { grid-column: 1; }
   .fare-detail strong { grid-area: 1 / 2 / 3; justify-self: end; font-size: 20px; }
 }
+
+/* ---------- Filters (button + sheet, after the reference) ---------- */
+.filters-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 16px;
+  background: rgba(var(--overlay-rgb), 0.05);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.filters-btn-cap { color: var(--gw); font-family: var(--font-mono); font-size: 13px; }
+.filters-btn-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.filters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.filters-head h3 {
+  font-family: var(--font-display);
+  font-size: 40px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.sheet-x {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 17px;
+  cursor: pointer;
+}
+.fw-group { margin-top: 22px; }
+.fw-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.fw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.fw-val {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+.fw-hint { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.fare-seg { display: flex; gap: 8px; }
+.fare-seg-btn {
+  flex: 1;
+  min-height: 48px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(var(--overlay-rgb), 0.04);
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.fare-seg-btn.on { opacity: 1; }
+.fare-seg-btn.seg-std.on { background: #2e2e2e; color: var(--text); border-color: #3d3d3d; }
+.fare-seg-btn.seg-den.on { background: rgba(var(--den-rgb), 0.22); color: var(--den); border-color: rgba(var(--den-rgb), 0.45); }
+.fare-seg-btn.seg-gw.on { background: rgba(var(--gw-rgb), 0.2); color: var(--gw); border-color: rgba(var(--gw-rgb), 0.45); }
+
+/* Dual-thumb range (departure / arrival windows) */
+.dual-range { position: relative; height: 30px; }
+.dual-track {
+  position: absolute;
+  left: 0; right: 0; top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: #262626;
+}
+.dual-fill {
+  position: absolute;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: var(--accent);
+}
+.dual-range input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+.dual-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.dual-range input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* Single slider (max price) */
+.slider-single {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+.slider-single::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  cursor: pointer;
+}
+.slider-single::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  cursor: pointer;
+}
+.clear-all-btn {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 28px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Calendar heat: RED = flights run, no GoWild seats that day. */
+.cal-day.nogw {
+  background: color-mix(in srgb, #e5484d 30%, #0a0a0a);
+  color: #ffb3ba;
+}
+.cal-day.nogw .cd-num { color: #ffb3ba; }
+.cal-day.nogw .cd-none { color: #ff8a94; }
+.cal-day.nogw.selected { border-color: #ff8a94; }
