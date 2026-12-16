@@ -55,6 +55,51 @@ export function cityOf(code: string): string {
   return AIRPORTS[code] ?? code;
 }
 
+/**
+ * Metro areas — "all airports in a city" selections, like the reference
+ * app offers (e.g. Chicago = ORD + MDW together). Groups are derived
+ * ONLY from airports actually present in AIRPORTS above; every member
+ * is a real listed airport. Pseudo-codes are 3 letters, never collide
+ * with a listed airport code, and are client/API place codes: anywhere
+ * a place is accepted, a metro code expands to its member airports and
+ * results are merged with each flight/entry tagged by its ACTUAL
+ * airport (ORD vs MDW matters).
+ */
+export interface Metro {
+  code: string;
+  name: string;
+  members: string[];
+}
+
+export const METROS: Record<string, Metro> = {
+  CHI: { code: "CHI", name: "Chicago", members: ["ORD", "MDW"] },
+  NYC: { code: "NYC", name: "New York", members: ["JFK", "LGA", "ISP"] },
+  DFX: { code: "DFX", name: "Dallas/Fort Worth", members: ["DFW", "DAL"] },
+  HTX: { code: "HTX", name: "Houston", members: ["IAH", "HOU"] },
+  WAS: { code: "WAS", name: "Washington/Baltimore", members: ["DCA", "BWI"] },
+  BAY: { code: "BAY", name: "San Francisco Bay Area", members: ["SFO", "OAK", "SJC"] },
+  SFL: { code: "SFL", name: "South Florida", members: ["MIA", "FLL", "PBI"] },
+  QLA: { code: "QLA", name: "Los Angeles basin", members: ["LAX", "ONT", "SNA"] },
+};
+
+export const METRO_LIST: Metro[] = Object.values(METROS).sort((a, b) =>
+  a.name.localeCompare(b.name),
+);
+
+export function isMetro(code: string): boolean {
+  return Object.hasOwn(METROS, code);
+}
+
+/** A place code (airport or metro) → the real airport codes it covers. */
+export function expandPlace(code: string): string[] {
+  return METROS[code]?.members ?? [code];
+}
+
+/** True for a real airport code OR a metro code (place validation). */
+export function isKnownPlace(code: string): boolean {
+  return isKnownAirport(code) || isMetro(code);
+}
+
 /** True when the code is a real airport in our list (QA Bug 7: reject unknown codes with 400). */
 export function isKnownAirport(code: string): boolean {
   return Object.hasOwn(AIRPORTS, code);

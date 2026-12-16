@@ -8,6 +8,7 @@ import {
   watchStoreKind,
 } from "@/lib/watchStore";
 import { isValidDateString, todayInChicago } from "@/lib/dates";
+import { isMetro } from "@/lib/airports";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +38,16 @@ export async function POST(req: NextRequest) {
   const b = body as Record<string, unknown>;
   const origin = String(b.origin ?? "").toUpperCase();
   const destination = String(b.destination ?? "").toUpperCase();
+  // Optional metro extension: origin/destination stay real airport codes
+  // (the metro's primary member); the metro code rides alongside.
+  const originMetro =
+    typeof b.originMetro === "string" && isMetro(b.originMetro.toUpperCase())
+      ? b.originMetro.toUpperCase()
+      : undefined;
+  const destinationMetro =
+    typeof b.destinationMetro === "string" && isMetro(b.destinationMetro.toUpperCase())
+      ? b.destinationMetro.toUpperCase()
+      : undefined;
   const date = String(b.date ?? "");
   const maxPrice = Number(b.maxPrice);
   const nonstopOnly =
@@ -72,7 +83,16 @@ export async function POST(req: NextRequest) {
     );
   }
   try {
-    const watch = await saveWatch({ origin, destination, date, maxPrice, nonstopOnly, departAfter });
+    const watch = await saveWatch({
+      origin,
+      destination,
+      ...(originMetro ? { originMetro } : {}),
+      ...(destinationMetro ? { destinationMetro } : {}),
+      date,
+      maxPrice,
+      nonstopOnly,
+      departAfter,
+    });
     return NextResponse.json({ watch, store: watchStoreKind() }, { status: 201 });
   } catch {
     return NextResponse.json(

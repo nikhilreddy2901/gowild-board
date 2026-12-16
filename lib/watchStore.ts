@@ -31,6 +31,15 @@ export interface Watch {
   id: string;
   origin: string;
   destination: string;
+  /**
+   * Metro extension (backward-compatible): when set, origin/destination
+   * hold the metro's primary (first) member airport and these fields
+   * hold the metro code (see METROS in lib/airports). Checkers expand
+   * the metro to all member airports; readers that don't know the
+   * fields simply check the primary airport — nothing breaks.
+   */
+  originMetro?: string;
+  destinationMetro?: string;
   date: string; // YYYY-MM-DD
   maxPrice: number;
   /** Only buzz for nonstop flights. Defaults to true for older records. */

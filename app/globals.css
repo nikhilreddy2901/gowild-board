@@ -656,6 +656,7 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
 .sheet-item .si-city { font-size: 14px; color: var(--muted); }
 .sheet-item .si-check { margin-left: auto; color: var(--accent); font-weight: 700; }
 .sheet-item.anywhere .si-code { width: auto; color: var(--accent); }
+.sheet-item.metro .si-code { color: var(--accent); }
 
 .sheet-cancel {
   display: block;

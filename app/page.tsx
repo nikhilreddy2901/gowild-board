@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AIRPORTS, ORIGINS } from "@/lib/airports";
+import { AIRPORTS, METROS, METRO_LIST, ORIGINS, expandPlace, isMetro } from "@/lib/airports";
 
 /* ---------------- Types (mirror the API responses) ---------------- */
 
@@ -79,11 +79,48 @@ interface Watch {
   id: string;
   origin: string;
   destination: string;
+  /** Metro extension: origin/destination hold the primary member airport;
+   *  these hold the metro code when the trap covers a whole city. */
+  originMetro?: string;
+  destinationMetro?: string;
   date: string;
   maxPrice: number;
   nonstopOnly: boolean;
   departAfter: number | null;
   createdAt: string;
+}
+
+/** A flight merged from a (possibly metro) fan-out, tagged with its
+ *  ACTUAL origin/destination airports — ORD vs MDW always visible. */
+interface TaggedFlight extends FlightFare {
+  o: string;
+  d: string;
+}
+
+/** Merged route view across every airport pair a place selection covers. */
+interface RouteData {
+  flights: TaggedFlight[];
+  source: DataSource;
+  note?: string;
+  fetchedAt?: string;
+}
+
+/** Merged board across every origin airport a place selection covers. */
+interface MergedScan {
+  origin: string;
+  date: string;
+  source: DataSource;
+  note?: string;
+  entries: (ScanEntry & { origin: string })[];
+  refreshing?: boolean;
+  pendingCount?: number;
+  fetchedAt: string;
+}
+
+/** City line for a place code (airport or metro) in pickers/buttons. */
+function placeCityLine(code: string): string {
+  if (isMetro(code)) return `${METROS[code].name} — all airports`;
+  return AIRPORTS[code] ?? code;
 }
 
 type WatchStatus =
@@ -352,12 +389,12 @@ export default function Home() {
   const [calMonth, setCalMonth] = useState(() => date.slice(0, 7));
   const [restored, setRestored] = useState(false);
 
-  const [scan, setScan] = useState<ScanResponse | null>(null);
+  const [scan, setScan] = useState<MergedScan | null>(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const [routeData, setRouteData] = useState<FaresResponse | null>(null);
+  const [routeData, setRouteData] = useState<RouteData | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
@@ -387,12 +424,12 @@ export default function Home() {
 
   const push = usePushStatus();
 
-  const scanCache = useRef(new Map<string, ScanResponse>());
+  const scanCache = useRef(new Map<string, MergedScan>());
   const routeCache = useRef(new Map<string, FaresResponse>());
+  const placeCache = useRef(new Map<string, RouteData>());
+  const scanTokenRef = useRef(0);
   const calCache = useRef(new Map<string, CalendarResponse>());
   const lastLoadAt = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const calAbortRef = useRef<AbortController | null>(null);
   const calTokenRef = useRef(0);
   // Instant-first re-poll bookkeeping: the cache key a one-shot re-poll has
   // already been spent on, so a still-refreshing response can't loop.
@@ -474,34 +511,74 @@ export default function Home() {
 
   /* ---------- data loaders ---------- */
 
-  const loadScan = useCallback(async (o: string, d: string, fresh = false) => {
-    const key = `${o}|${d}`;
+  /**
+   * Board scan for a PLACE (airport or metro). Metro fan-out is SERIAL:
+   * one member airport's scan at a time, never a parallel burst — each
+   * scan is banked-cache-first on the server, and the underlying Frontier
+   * fetches stay under the serial pacer. Entries keep their ACTUAL
+   * origin airport.
+   */
+  const loadScan = useCallback(async (oPlace: string, d: string, fresh = false) => {
+    const key = `${oPlace}|${d}`;
     if (!fresh && scanCache.current.has(key)) {
       setScan(scanCache.current.get(key)!);
       setScanError(null);
       return;
     }
     if (fresh) scanRepolledFor.current = null; // a manual refresh earns a new re-poll
-    abortRef.current?.abort();
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    const token = ++scanTokenRef.current;
     setScanLoading(true);
     setScanError(null);
     try {
-      const res = await fetch(`/api/scan?origin=${o}&date=${d}${fresh ? "&fresh=1" : ""}`, {
-        signal: ctrl.signal,
-      });
-      if (!res.ok) throw new Error("scan failed");
-      const data = (await res.json()) as ScanResponse;
-      scanCache.current.set(key, data);
-      setScan(data);
+      const entries: (ScanEntry & { origin: string })[] = [];
+      let refreshing = false;
+      let pendingCount = 0;
+      let note: string | undefined;
+      let fetchedAt = new Date().toISOString();
+      const kinds = new Set<string>();
+      for (const o of expandPlace(oPlace)) {
+        const res = await fetch(`/api/scan?origin=${o}&date=${d}${fresh ? "&fresh=1" : ""}`);
+        if (!res.ok) {
+          kinds.add("error");
+          continue;
+        }
+        const data = (await res.json()) as ScanResponse;
+        for (const e of data.entries) entries.push({ ...e, origin: o });
+        refreshing = refreshing || Boolean(data.refreshing);
+        pendingCount += data.pendingCount ?? 0;
+        kinds.add(data.source);
+        if (!note && data.note) note = data.note;
+        fetchedAt = data.fetchedAt;
+      }
+      if (scanTokenRef.current !== token) return; // a newer board won
+      if (entries.length === 0 && kinds.size === 1 && kinds.has("error") && !refreshing) {
+        throw new Error("scan failed");
+      }
+      const source: DataSource =
+        entries.length === 0 && refreshing
+          ? "error" // nothing banked yet; UI renders the loading state
+          : kinds.size === 1
+            ? (kinds.values().next().value as DataSource)
+            : "mixed";
+      const merged: MergedScan = {
+        origin: oPlace,
+        date: d,
+        source,
+        note,
+        entries,
+        refreshing,
+        pendingCount,
+        fetchedAt,
+      };
+      scanCache.current.set(key, merged);
+      setScan(merged);
       lastLoadAt.current = Date.now();
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
+    } catch {
+      if (scanTokenRef.current === token) {
         setScanError("Couldn't load fares right now. Check your connection and try again.");
       }
     } finally {
-      setScanLoading(false);
+      if (scanTokenRef.current === token) setScanLoading(false);
     }
   }, []);
 
@@ -520,18 +597,56 @@ export default function Home() {
     [],
   );
 
+  /**
+   * Route fares for a PLACE pair (either side may be a metro). Fan-out
+   * is SERIAL — one airport pair at a time — and every flight is tagged
+   * with its actual origin/destination airports.
+   */
+  const fetchRoutePlace = useCallback(
+    async (oPlace: string, dPlace: string, date: string, fresh = false): Promise<RouteData> => {
+      const key = `${oPlace}|${dPlace}|${date}`;
+      if (!fresh && placeCache.current.has(key)) return placeCache.current.get(key)!;
+      const flights: TaggedFlight[] = [];
+      const kinds = new Set<string>();
+      let note: string | undefined;
+      let fetchedAt: string | undefined;
+      let okPairs = 0;
+      for (const o of expandPlace(oPlace)) {
+        for (const dst of expandPlace(dPlace)) {
+          try {
+            const r = await fetchRoute(o, dst, date, fresh);
+            okPairs++;
+            for (const f of r.flights) flights.push({ ...f, o, d: dst });
+            kinds.add(r.source);
+            if (!note && r.note) note = r.note;
+            if (r.fetchedAt) fetchedAt = r.fetchedAt;
+          } catch {
+            kinds.add("error");
+          }
+        }
+      }
+      if (okPairs === 0) throw new Error("route load failed");
+      const source: DataSource =
+        kinds.size === 1 ? (kinds.values().next().value as DataSource) : "mixed";
+      const merged: RouteData = { flights, source, note, fetchedAt };
+      placeCache.current.set(key, merged);
+      return merged;
+    },
+    [fetchRoute],
+  );
+
   const loadRouteView = useCallback(
     async (o: string, dst: string, d: string, fresh = false) => {
       const key = `${o}|${dst}|${d}`;
-      if (!fresh && routeCache.current.has(key)) {
-        setRouteData(routeCache.current.get(key)!);
+      if (!fresh && placeCache.current.has(key)) {
+        setRouteData(placeCache.current.get(key)!);
         setRouteError(null);
         return;
       }
       setRouteLoading(true);
       setRouteError(null);
       try {
-        const data = await fetchRoute(o, dst, d, fresh);
+        const data = await fetchRoutePlace(o, dst, d, fresh);
         setRouteData(data);
         lastLoadAt.current = Date.now();
       } catch {
@@ -542,12 +657,18 @@ export default function Home() {
         setRouteLoading(false);
       }
     },
-    [fetchRoute],
+    [fetchRoutePlace],
   );
 
+  /**
+   * Month calendar for a PLACE pair (either side may be a metro). Pairs
+   * are fetched SERIALLY and merged per day: the day's price is the
+   * cheapest GoWild across the member airports, with the status of the
+   * pair that produced it (honest labels survive the merge).
+   */
   const loadCalendar = useCallback(
-    async (o: string, dst: string, month: string, fresh = false) => {
-      const key = `${o}|${dst}|${month}`;
+    async (oPlace: string, dPlace: string, month: string, fresh = false) => {
+      const key = `${oPlace}|${dPlace}|${month}`;
       if (!fresh && calCache.current.has(key)) {
         calTokenRef.current++;
         setCalendar(calCache.current.get(key)!);
@@ -556,25 +677,76 @@ export default function Home() {
         return;
       }
       if (fresh) calRepolledFor.current = null; // a manual refresh earns a new re-poll
-      calAbortRef.current?.abort();
-      const ctrl = new AbortController();
-      calAbortRef.current = ctrl;
       const token = ++calTokenRef.current;
       setCalLoading(true);
       setCalError(null);
       try {
-        const res = await fetch(
-          `/api/calendar?origin=${o}&destination=${dst}&month=${month}${fresh ? "&fresh=1" : ""}`,
-          { signal: ctrl.signal },
-        );
-        if (!res.ok) throw new Error("calendar failed");
-        const data = (await res.json()) as CalendarResponse;
+        const perPair: CalendarResponse[] = [];
+        for (const o of expandPlace(oPlace)) {
+          for (const dst of expandPlace(dPlace)) {
+            const res = await fetch(
+              `/api/calendar?origin=${o}&destination=${dst}&month=${month}${fresh ? "&fresh=1" : ""}`,
+            );
+            if (!res.ok) throw new Error("calendar failed");
+            perPair.push((await res.json()) as CalendarResponse);
+          }
+        }
         if (calTokenRef.current !== token) return; // a newer month won the race
-        calCache.current.set(key, data);
-        setCalendar(data);
+        const byDate = new Map<string, CalendarDay[]>();
+        for (const p of perPair) {
+          for (const day of p.days) {
+            const arr = byDate.get(day.date) ?? [];
+            arr.push(day);
+            byDate.set(day.date, arr);
+          }
+        }
+        const rank = (s: CalendarDay["status"]) =>
+          s === "ok" ? 0 : s === "stale" ? 1 : s === "seed" ? 2 : s === "pending" ? 3 : 4;
+        const days: CalendarDay[] = [...byDate.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([date, cands]) => {
+            const withGw = cands
+              .filter((c) => c.bestGoWild != null)
+              .sort((a, b) => (a.bestGoWild ?? Infinity) - (b.bestGoWild ?? Infinity));
+            const chosen =
+              withGw[0] ??
+              [...cands].sort(
+                (a, b) => rank(a.status) - rank(b.status) || b.flightCount - a.flightCount,
+              )[0];
+            return {
+              date,
+              bestGoWild: chosen.bestGoWild,
+              bestGoWildSeats: chosen.bestGoWildSeats,
+              flightCount: cands.reduce((n, c) => n + c.flightCount, 0),
+              status: chosen.status,
+            };
+          });
+        const kinds = new Set(
+          days.filter((d) => d.status !== "past").map((d) => d.status),
+        );
+        const source =
+          kinds.size === 0 || (kinds.size === 1 && kinds.has("ok"))
+            ? "live"
+            : kinds.size === 1 && kinds.has("seed")
+              ? "seed"
+              : kinds.size === 1 && kinds.has("stale")
+                ? "stale"
+                : "mixed";
+        const merged: CalendarResponse = {
+          origin: oPlace,
+          destination: dPlace,
+          month,
+          source,
+          days,
+          refreshing: perPair.some((p) => p.refreshing),
+          pendingCount: days.filter((d) => d.status === "pending").length,
+          fetchedAt: perPair[perPair.length - 1]?.fetchedAt ?? new Date().toISOString(),
+        };
+        calCache.current.set(key, merged);
+        setCalendar(merged);
         lastLoadAt.current = Date.now();
-      } catch (err) {
-        if ((err as Error).name === "AbortError" || calTokenRef.current !== token) return;
+      } catch {
+        if (calTokenRef.current !== token) return;
         setCalError("Couldn't load this month's prices. Try again.");
       } finally {
         if (calTokenRef.current === token) setCalLoading(false);
@@ -598,50 +770,58 @@ export default function Home() {
   const checkWatches = useCallback(
     async (list: Watch[], fresh = false) => {
       const today = fmtDate(new Date());
-      await Promise.all(
-        list.map(async (w) => {
-          if (w.date < today) {
-            setWatchStatus((s) => ({ ...s, [w.id]: { kind: "past" } }));
-            return;
-          }
-          setWatchStatus((s) =>
-            s[w.id]?.kind === "hit" || s[w.id]?.kind === "watching"
-              ? s
-              : { ...s, [w.id]: { kind: "checking" } },
-          );
-          try {
-            const data = await fetchRoute(w.origin, w.destination, w.date, fresh);
-            const checkedAt = new Date().toISOString();
-            if (data.source === "error") {
-              setWatchStatus((s) => ({ ...s, [w.id]: { kind: "error", checkedAt } }));
-              return;
+      // Sequential on purpose: metro traps fan out to several airport
+      // pairs, and fan-out fetches stay serial (the server pacer is the
+      // hard law for Frontier traffic; this keeps our own calls in line
+      // too). Most checks are cache hits, so serial is fast in practice.
+      for (const w of list) {
+        if (w.date < today) {
+          setWatchStatus((s) => ({ ...s, [w.id]: { kind: "past" } }));
+          continue;
+        }
+        setWatchStatus((s) =>
+          s[w.id]?.kind === "hit" || s[w.id]?.kind === "watching"
+            ? s
+            : { ...s, [w.id]: { kind: "checking" } },
+        );
+        const checkedAt = new Date().toISOString();
+        let anyData = false;
+        let anyLive = false;
+        let best: FlightFare | null = null;
+        try {
+          for (const o of expandPlace(w.originMetro ?? w.origin)) {
+            for (const dst of expandPlace(w.destinationMetro ?? w.destination)) {
+              const data = await fetchRoute(o, dst, w.date, fresh);
+              if (data.source === "error") continue;
+              anyData = true;
+              // QA Bug 3: a HIT may only come from LIVE data. Seed or
+              // stale prices are "last verified" — they can never fire.
+              if (data.source !== "live") continue;
+              anyLive = true;
+              const gw = data.flights.filter(
+                (f) => f.goWild != null && flightPassesWatch(f, w),
+              );
+              for (const f of gw) {
+                if (!best || (f.goWild ?? Infinity) < (best.goWild ?? Infinity)) best = f;
+              }
             }
-            const gw = data.flights.filter((f) => f.goWild != null && flightPassesWatch(f, w));
-            const best = gw.length
-              ? gw.reduce((a, b) => ((a.goWild ?? Infinity) <= (b.goWild ?? Infinity) ? a : b))
-              : null;
-            // QA Bug 3: a HIT may only come from LIVE data. Seed or stale
-            // prices are "last verified" — they can never fire a hit.
-            const isHit =
-              data.source === "live" && best && best.goWild != null && best.goWild <= w.maxPrice;
-            setWatchStatus((s) => ({
-              ...s,
-              [w.id]: isHit
-                ? { kind: "hit", checkedAt, price: best.goWild!, seats: best.goWildSeats }
-                : {
-                    kind: "watching",
-                    checkedAt,
-                    unverified: data.source !== "live",
-                  },
-            }));
-          } catch {
-            setWatchStatus((s) => ({
-              ...s,
-              [w.id]: { kind: "error", checkedAt: new Date().toISOString() },
-            }));
           }
-        }),
-      );
+        } catch {
+          /* handled by anyData below */
+        }
+        if (!anyData) {
+          setWatchStatus((s) => ({ ...s, [w.id]: { kind: "error", checkedAt } }));
+          continue;
+        }
+        const hit =
+          anyLive && best && best.goWild != null && best.goWild <= w.maxPrice ? best : null;
+        setWatchStatus((s) => ({
+          ...s,
+          [w.id]: hit
+            ? { kind: "hit", checkedAt, price: hit.goWild!, seats: hit.goWildSeats }
+            : { kind: "watching", checkedAt, unverified: !anyLive },
+        }));
+      }
     },
     [fetchRoute, flightPassesWatch],
   );
@@ -672,21 +852,41 @@ export default function Home() {
     [checkWatches],
   );
 
-  /** POST a watch; an identical route+date watch is replaced, not duplicated (P2-7). */
+  /** POST a watch; an identical route+date watch is replaced, not duplicated (P2-7).
+   *  Drafts carry PLACE codes; a metro translates to its primary member
+   *  airport + the metro field, per the API's backward-compatible shape. */
   const postWatch = useCallback(
     async (draft: WatchDraft): Promise<boolean> => {
       const dupe = watches.find(
-        (w) => w.origin === draft.origin && w.destination === draft.destination && w.date === draft.date,
+        (w) =>
+          (w.originMetro ?? w.origin) === draft.origin &&
+          (w.destinationMetro ?? w.destination) === draft.destination &&
+          w.date === draft.date,
       );
       if (dupe) {
         await fetch(`/api/watches?id=${encodeURIComponent(dupe.id)}`, { method: "DELETE" }).catch(
           () => {},
         );
       }
+      const toApi = (place: string) =>
+        isMetro(place)
+          ? { code: METROS[place].members[0], metro: place }
+          : { code: place, metro: undefined };
+      const o = toApi(draft.origin);
+      const d = toApi(draft.destination);
       const res = await fetch("/api/watches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({
+          origin: o.code,
+          destination: d.code,
+          ...(o.metro ? { originMetro: o.metro } : {}),
+          ...(d.metro ? { destinationMetro: d.metro } : {}),
+          date: draft.date,
+          maxPrice: draft.maxPrice,
+          nonstopOnly: draft.nonstopOnly,
+          departAfter: draft.departAfter,
+        }),
       });
       return res.ok;
     },
@@ -892,7 +1092,7 @@ export default function Home() {
   );
 
   const sortFlights = useCallback(
-    (flights: FlightFare[]): FlightFare[] => {
+    <T extends FlightFare>(flights: T[]): T[] => {
       const arr = [...flights];
       if (sortBy === "price") {
         // GoWild-bearing flights first, then by price (UX P2-10).
@@ -983,8 +1183,8 @@ export default function Home() {
   };
 
   const openWatchRoute = (w: Watch) => {
-    setOrigin(w.origin);
-    setDestination(w.destination);
+    setOrigin(w.originMetro ?? w.origin);
+    setDestination(w.destinationMetro ?? w.destination);
     setDate(w.date);
     setExpanded(null);
   };
@@ -1121,13 +1321,13 @@ export default function Home() {
           <button type="button" className="airport-btn" onClick={() => setPicker("origin")}>
             <span className="ab-label">From</span>
             <span className="ab-code">{origin}</span>
-            <span className="ab-city">{AIRPORTS[origin] ?? origin}</span>
+            <span className="ab-city">{placeCityLine(origin)}</span>
           </button>
           <button type="button" className="airport-btn" onClick={() => setPicker("dest")}>
             <span className="ab-label">To</span>
             <span className="ab-code">{destination ?? "Any"}</span>
             <span className="ab-city">
-              {destination ? (AIRPORTS[destination] ?? destination) : "Anywhere — every destination"}
+              {destination ? placeCityLine(destination) : "Anywhere — every destination"}
             </span>
           </button>
           <button
@@ -1329,32 +1529,39 @@ export default function Home() {
           )}
           {boardEntries.length > 0 && (
             <div className="flight-card-list" style={{ marginTop: 24 }}>
-              {boardEntries.map((e) => (
-                <DestCard
-                  key={e.destination}
-                  entry={e}
-                  origin={origin}
-                  date={date}
-                  open={expanded === e.destination}
-                  onToggle={() => {
-                    if (expanded === e.destination) {
-                      setExpanded(null);
-                    } else {
-                      setExpanded(e.destination);
-                      void loadRouteView(origin, e.destination, date);
+              {boardEntries.map((e) => {
+                const eKey = `${e.origin}|${e.destination}`;
+                return (
+                  <DestCard
+                    key={eKey}
+                    entry={e}
+                    origin={e.origin}
+                    date={date}
+                    open={expanded === eKey}
+                    onToggle={() => {
+                      if (expanded === eKey) {
+                        setExpanded(null);
+                      } else {
+                        setExpanded(eKey);
+                        void loadRouteView(e.origin, e.destination, date);
+                      }
+                    }}
+                    flights={
+                      expanded === eKey
+                        ? sortFlights(
+                            (routeData?.flights ?? []).filter(
+                              (f) => f.o === e.origin && f.d === e.destination && flightPasses(f),
+                            ),
+                          )
+                        : []
                     }
-                  }}
-                  flights={
-                    expanded === e.destination
-                      ? sortFlights((routeData?.flights ?? []).filter(flightPasses))
-                      : []
-                  }
-                  routeLoading={routeLoading && expanded === e.destination}
-                  routeNote={expanded === e.destination ? routeData?.note : undefined}
-                  routeSource={expanded === e.destination ? routeData?.source : undefined}
-                  onAlert={(dst, d, gw) => openAlert(origin, dst, d, gw)}
-                />
-              ))}
+                    routeLoading={routeLoading && expanded === eKey}
+                    routeNote={expanded === eKey ? routeData?.note : undefined}
+                    routeSource={expanded === eKey ? routeData?.source : undefined}
+                    onAlert={(dst, d, gw) => openAlert(e.origin, dst, d, gw)}
+                  />
+                );
+              })}
             </div>
           )}
           {scan && boardEntries.length === 0 && scan.source !== "error" && !scan.refreshing && (
@@ -1433,8 +1640,6 @@ export default function Home() {
                 <FlightCard
                   key={i}
                   flight={f}
-                  origin={origin}
-                  destination={destination}
                   date={date}
                   tag={
                     f.goWild != null &&
@@ -1445,7 +1650,7 @@ export default function Home() {
                       ? "Cheapest GoWild"
                       : undefined
                   }
-                  onAlert={() => openAlert(origin, destination, date, f.goWild)}
+                  onAlert={() => openAlert(f.o, f.d, date, f.goWild)}
                 />
               ))}
             </div>
@@ -1511,13 +1716,13 @@ export default function Home() {
             <div className="route-row">
               <button type="button" className="airport-btn" onClick={() => setPicker("nw-origin")}>
                 <span className="ab-code">{newDraft.origin}</span>
-                <span className="ab-city">{AIRPORTS[newDraft.origin] ?? newDraft.origin}</span>
+                <span className="ab-city">{placeCityLine(newDraft.origin)}</span>
               </button>
               <button type="button" className="airport-btn" onClick={() => setPicker("nw-dest")}>
                 <span className="ab-code">{newDraft.destination || "To"}</span>
                 <span className="ab-city">
                   {newDraft.destination
-                    ? (AIRPORTS[newDraft.destination] ?? newDraft.destination)
+                    ? placeCityLine(newDraft.destination)
                     : "Pick a destination"}
                 </span>
               </button>
@@ -1743,6 +1948,16 @@ function WatchCard({
 
   const hitSeats = isHit ? seatsInfo(st.seats) : null;
 
+  // Metro traps display the metro code big, member airports underneath.
+  const oCode = w.originMetro ?? w.origin;
+  const dCode = w.destinationMetro ?? w.destination;
+  const oSub = w.originMetro
+    ? METROS[w.originMetro].members.join(" · ")
+    : (AIRPORTS[w.origin] ?? "");
+  const dSub = w.destinationMetro
+    ? METROS[w.destinationMetro].members.join(" · ")
+    : (AIRPORTS[w.destination] ?? "");
+
   return (
     <article className={`alert-card${isHit ? " alert-card-hot" : ""}`}>
       <div className="alert-card-head">
@@ -1781,11 +1996,11 @@ function WatchCard({
         onKeyDown={(e) => {
           if (e.key === "Enter") onOpen();
         }}
-        aria-label={`See flights for ${w.origin} to ${w.destination} on ${prettyDate(w.date)}`}
+        aria-label={`See flights for ${oCode} to ${dCode} on ${prettyDate(w.date)}`}
       >
         <div className="flight-endpoint">
-          <strong>{w.origin}</strong>
-          <span>{AIRPORTS[w.origin] ?? ""}</span>
+          <strong>{oCode}</strong>
+          <span>{oSub}</span>
         </div>
         <div className="flight-path" aria-hidden="true">
           <span className="flight-path-track">
@@ -1798,8 +2013,8 @@ function WatchCard({
           </div>
         </div>
         <div className="flight-endpoint flight-endpoint-arr">
-          <strong>{w.destination}</strong>
-          <span>{AIRPORTS[w.destination] ?? ""}</span>
+          <strong>{dCode}</strong>
+          <span>{dSub}</span>
         </div>
       </div>
 
@@ -1822,7 +2037,7 @@ function WatchCard({
             type="button"
             className="alert-card-delete"
             onClick={onDelete}
-            aria-label={`Delete trap ${w.origin} to ${w.destination}`}
+            aria-label={`Delete trap ${oCode} to ${dCode}`}
           >
             Delete
           </button>
@@ -1851,10 +2066,10 @@ function DestCard({
   date: string;
   open: boolean;
   onToggle: () => void;
-  flights: FlightFare[];
+  flights: TaggedFlight[];
   routeLoading: boolean;
   routeNote?: string;
-  routeSource?: FaresResponse["source"];
+  routeSource?: DataSource;
   onAlert: (destination: string, date: string, currentGoWild: number | null) => void;
 }) {
   const seats = seatsInfo(e.bestGoWildSeats);
@@ -1942,8 +2157,6 @@ function DestCard({
                 <FlightCard
                   key={i}
                   flight={f}
-                  origin={origin}
-                  destination={e.destination}
                   date={date}
                   tag={
                     f.goWild != null &&
@@ -2037,19 +2250,18 @@ const FARE_KIND_LABEL: Record<FareKind, string> = {
 
 function FlightCard({
   flight: f,
-  origin,
-  destination,
   date,
   tag,
   onAlert,
 }: {
-  flight: FlightFare;
-  origin: string;
-  destination: string;
+  /** Tagged with its ACTUAL airports (f.o / f.d) — metro merges depend on it. */
+  flight: TaggedFlight;
   date: string;
   tag?: string;
   onAlert: () => void;
 }) {
+  const origin = f.o;
+  const destination = f.d;
   const [expanded, setExpanded] = useState(false);
   const gwSeats = seatCount(f.goWildSeats);
   const gwSeatsRaw = seatsInfo(f.goWildSeats);
@@ -2389,6 +2601,13 @@ function AirportPicker({
   const list = AIRPORT_LIST.filter(
     (a) => !query || a.code.toLowerCase().includes(query) || a.city.toLowerCase().includes(query),
   );
+  const metroMatches = METRO_LIST.filter(
+    (m) =>
+      !query ||
+      m.name.toLowerCase().includes(query) ||
+      m.code.toLowerCase().includes(query) ||
+      m.members.some((c) => c.toLowerCase().includes(query)),
+  );
   const home = list.filter((a) => ORIGINS.some((o) => o.code === a.code));
   const rest = list.filter((a) => !ORIGINS.some((o) => o.code === a.code));
   const groups: { label: string | null; items: typeof list }[] = query
@@ -2416,6 +2635,25 @@ function AirportPicker({
               <span className="si-city">Every destination</span>
               {current === null && <span className="si-check">✓</span>}
             </button>
+          )}
+          {metroMatches.length > 0 && (
+            <div>
+              {!query && <div className="sheet-group-lbl">Cities — all airports</div>}
+              {metroMatches.map((m) => (
+                <button
+                  key={m.code}
+                  type="button"
+                  className="sheet-item metro"
+                  onClick={() => onPick(m.code)}
+                >
+                  <span className="si-code">{m.code}</span>
+                  <span className="si-city">
+                    {m.name} — all airports · {m.members.join(", ")}
+                  </span>
+                  {current === m.code && <span className="si-check">✓</span>}
+                </button>
+              ))}
+            </div>
           )}
           {groups.map((g) => (
             <div key={g.label ?? "all"}>
