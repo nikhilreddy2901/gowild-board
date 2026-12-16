@@ -73,13 +73,13 @@ export interface Metro {
 
 export const METROS: Record<string, Metro> = {
   CHI: { code: "CHI", name: "Chicago", members: ["ORD", "MDW"] },
-  NYC: { code: "NYC", name: "New York", members: ["JFK", "LGA", "ISP"] },
+  NYC: { code: "NYC", name: "New York", members: ["JFK", "LGA"] },
   DFX: { code: "DFX", name: "Dallas/Fort Worth", members: ["DFW", "DAL"] },
   HTX: { code: "HTX", name: "Houston", members: ["IAH", "HOU"] },
   WAS: { code: "WAS", name: "Washington/Baltimore", members: ["DCA", "BWI"] },
-  BAY: { code: "BAY", name: "San Francisco Bay Area", members: ["SFO", "OAK", "SJC"] },
-  SFL: { code: "SFL", name: "South Florida", members: ["MIA", "FLL", "PBI"] },
-  QLA: { code: "QLA", name: "Los Angeles basin", members: ["LAX", "ONT", "SNA"] },
+  BAY: { code: "BAY", name: "San Francisco Bay Area", members: ["SFO", "SJC", "OAK"] },
+  SFL: { code: "SFL", name: "South Florida", members: ["MIA", "FLL"] },
+  QLA: { code: "QLA", name: "Los Angeles", members: ["LAX", "ONT"] },
 };
 
 export const METRO_LIST: Metro[] = Object.values(METROS).sort((a, b) =>

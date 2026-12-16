@@ -1809,3 +1809,25 @@ input[type="date"].sheet-search { appearance: none; -webkit-appearance: none; }
   color: var(--muted);
   margin-bottom: 8px;
 }
+
+/* Peak days (Frontier surcharge windows): black tile, orange text —
+   the reference widget's treatment, layered over the heat colours. */
+.cal-day.peak { background: #000; border-color: rgba(var(--accent-rgb), 0.55); }
+.cal-day.peak .cd-num { color: var(--accent); }
+.cal-day.peak .cd-price { color: var(--accent); }
+.cal-day.peak .cd-none { color: var(--accent); }
+.cal-day.peak.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.cd-peak {
+  display: block;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  line-height: 1;
+  margin-top: 1px;
+}
+.date-pill.peak { background: #000; border-color: rgba(var(--accent-rgb), 0.55); }
+.date-pill.peak .dow, .date-pill.peak .dom, .date-pill.peak .mon { color: var(--accent); }
+.date-pill.peak.active { background: var(--accent-fill); }
+.date-pill.peak.active .dow, .date-pill.peak.active .dom, .date-pill.peak.active .mon { color: var(--on-accent); }

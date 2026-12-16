@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AIRPORTS, METROS, METRO_LIST, ORIGINS } from "@/lib/airports";
+import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarResponse, DataSource, ScanEntry, TaggedFlight,
   PushState, Watch, WatchDraft, WatchStatus,
@@ -955,6 +956,7 @@ export function CalendarPanel({
             day.bestGoWild == null &&
             day.flightCount > 0 &&
             (fetched || day.status === "seed");
+          const peak = isPeakDay(dateStr);
           const cls = [
             "cal-day",
             isPast ? "past" : "",
@@ -963,6 +965,7 @@ export function CalendarPanel({
             fetched && day.flightCount === 0 ? "noflights" : "",
             noGoWild ? "nogw" : "",
             day?.bestGoWild != null ? priceClass(day.bestGoWild) : "",
+            peak ? "peak" : "",
             dateStr === selectedDate ? "selected" : "",
           ]
             .filter(Boolean)
@@ -990,6 +993,7 @@ export function CalendarPanel({
               ) : (
                 <span className="cd-none">&nbsp;</span>
               )}
+              {peak && <span className="cd-peak">Peak</span>}
             </button>
           );
         })}
@@ -997,8 +1001,10 @@ export function CalendarPanel({
       <div className="cal-legend">
         Green = cheapest GoWild that day (darker is cheaper). Red = flights
         run that day but no GoWild seats. Grey = no flights, or the day is
-        still being fetched (…). A dashed border means older verified
-        prices. Tap a day to see its flights.
+        still being fetched (…). Black with a Peak tag = a Frontier peak
+        day — GoWild carries a per-segment surcharge on those dates. A
+        dashed border means older verified prices. Tap a day to see its
+        flights.
       </div>
     </section>
   );

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { METROS, expandPlace, isMetro } from "@/lib/airports";
+import { isPeakDay } from "@/lib/peakDays";
 import type {
   CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
   RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
@@ -1054,7 +1055,7 @@ export default function Home() {
               <button
                 key={d.value}
                 type="button"
-                className={`date-pill${d.value === date ? " active" : ""}`}
+                className={`date-pill${d.value === date ? " active" : ""}${isPeakDay(d.value) ? " peak" : ""}`}
                 onClick={() => pickDate(d.value)}
                 aria-label={d.label}
                 aria-pressed={d.value === date}
