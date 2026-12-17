@@ -196,13 +196,17 @@ exact"):
   centre route line with a plane glyph and "NONSTOP" in green caps
   below it; the "Departs … arrives …" sentence is screen-reader text
   only. Bottom-left: clock + duration, green dot + NONSTOP, flight
-  number. Bottom-right: **Details is a dark button** ("Details" /
-  "Hide details" + chevron), bell icon button, and **Book is a SOLID
-  ORANGE button** (the public cards use a button; the earlier
-  text-link reading came from a different surface). Details expands
-  to "Fare details" (3 class columns; GoWild column green-tinted,
-  "Seats: N"; Den/Standard show price only — Frontier's feed has no
-  per-class seat counts) then "FLIGHTS" (route, flight no, times).
+  number. Bottom-right: a square outline chevron button, a square
+  outline bell button (opens the Alert dialog, below), and **Book is
+  a SOLID ORANGE button** deep-linking to Frontier for that exact
+  flight (route/date/ADT). Details expands to a fare table of ROWS
+  (per class: caps name + "Seats: N" beneath, class-coloured price
+  right) then a per-leg "FLIGHTS" breakdown with orange layover
+  bands. Seat counts come from Frontier's raw per-class fields
+  (`standardFareSeatsRemaining` / `discountDenFareSeatsRemaining` /
+  `goWildFareSeatsRemaining`, "N Seat(s) Left!" strings); a null
+  field renders as "Seats: 20+" — the FlyGoWild convention, verified
+  against their ORD→DFW card (F9 4064+3787, all three fields null).
 - **FILTERS sheet** (bottom sheet, mirrors the screenshot): Fares
   segmented control (Standard grey / Discount Den blue tint / GoWild
   green tint — results must offer at least one selected class),
@@ -220,15 +224,91 @@ exact"):
 - **Calendar heat coding, two layers**: green family = GoWild
   available (intensity by cheapest price), RED = flights run but no
   GoWild seats, grey = unchecked / no flights / past; PLUS peak-day
-  marking (black tile, orange text, "Peak" tag) from
-  `lib/peakDays.ts`. Peak source honesty: Dec 19–22, 2026 are
-  verified peak by FlyGoWild's public widget; the other ranges are
-  Frontier's recurring holiday peak windows, not per-date verified.
+  marking (maroon tile, red border, pink-red number — the in-app
+  FlyGoWild rendering) from `lib/peakDays.ts`.
+- **Peak days are Frontier's OFFICIAL published list** (Dec 16,
+  2026 rebuild): `lib/peakDays.ts` carries the verbatim 2026–2028
+  ranges from Frontier's own GoWild Pass page
+  (https://www.flyfrontier.com/deals/gowild-pass, "What are the
+  peak-day dates?"). December 2026 cross-checked against the
+  owner's FlyGoWild date-picker screenshot: EXACT match (peak
+  Dec 19–24 + Dec 26–Jan 2; Dec 18 and Dec 25 not peak). One known
+  Frontier-internal discrepancy: the pass page lists Mar 19–21,
+  2027 while Frontier's terms list Mar 20–21 — the pass page is
+  used (it matches FlyGoWild's call).
 - **Metro groups now match FlyGoWild's published groupings**:
-  New York (JFK, LGA), Washington/Baltimore (DCA, BWI), Chicago
-  (ORD, MDW), Los Angeles (LAX, ONT), South Florida (MIA, FLL),
-  San Francisco Bay Area (SFO, SJC, OAK), plus Dallas/Fort Worth
-  (DFW, DAL) and Houston (IAH, HOU) from our airport list.
+  New York Area (JFK, LGA), Washington/Baltimore (DCA, BWI),
+  Chicago Area (MDW, ORD), Los Angeles Area (LAX, ONT, SNA — code
+  `LAA`; the pre-parity `QLA` code is aliased via
+  `LEGACY_METRO_ALIASES`), South Florida (MIA, FLL), Bay Area
+  (OAK, SFO, SJC), plus Dallas/Fort Worth (DFW, DAL) and Houston
+  (IAH, HOU) from our airport list.
+- **THE HUNT form (Dec 16 parity rebuild)**: one card — eyebrow
+  "FRONTIER FARE HUNT", condensed "THE HUNT" heading, mode tabs in
+  a dark pill container, From/To fields with selection chips
+  (orange mono code + bold cream name, `+` reopens the dropdown,
+  `×` clears; multi-select plumbing is DEFERRED — chips are
+  faithful for single selections), swap square on the From/To
+  seam, Depart + Pax row, solid orange Hunt button, Filters
+  summary row (live summary text), List/Map toggle. One-way
+  searches run ONLY on Hunt press against a snapshot
+  (`app/useHunt.ts` — hunt state, progressive serial loading with
+  a stoppable "Scanning routes N/M" progress state, yellow Stop
+  button); other modes keep their live-form loading. Empty state:
+  "FEED IT A ROUTE."
+- **Date picker = the calendar** (FlyGoWild semantics): Depart
+  opens a popover month grid — past dim; TODAY & TOMORROW dark
+  green tile + bright-green number ("BOOKABLE NOW"); SELECTED
+  solid orange tile + black number (overrides green); PEAK maroon
+  tile + red border + pink-red number; NO prices on tiles. Below
+  the grid a FUNCTIONAL scan-window row (1d / ±3d / ±5d / ±7d):
+  a window hunt loads the neighbouring dates serially and groups
+  results by date. The separate Calendar tab keeps price-heat
+  tiles + the same peak layer.
+- **Airport dropdown**: inline panel under the tapped field —
+  pinned "Everywhere" row (dashed gold border, ALL chip), Area
+  rows ("Chicago Area", mono member codes, code chip), then
+  individual airports, with a search box. Destination Everywhere
+  = the Anywhere board; origin Everywhere = that airport's board.
+- **Map view**: List/Map toggle in the form card. Leaflet +
+  Esri World Dark Gray Canvas tiles (Base + Reference overlay;
+  `app/MapBoard.tsx`, dynamically imported, ssr off — CARTO's CDN
+  was dropped in fix round 2, see below); price pins coloured by the destination's
+  cheapest class (green GoWild / blue Den / gold Standard) using
+  the scan entries' `bestGoWild`/`bestDen`/`bestCash`; controls
+  top-right (+/−, orange compass = refit, orange fullscreen);
+  pin tap switches to List with that destination expanded.
+  Coordinates in `AIRPORT_COORDS` (`lib/airports.ts`).
+- **Alert dialog** (from a flight card's bell): scope = "Just
+  this flight" (flight numbers + date) or "Any flight this
+  route/day"; fare-type checkboxes (Standard/Den/GoWild, all on
+  by default); Max price (empty = any); Travelers 1–6; Expires
+  (default departure day 01:00 in the origin's timezone). Stored
+  via the extended backward-compatible watch schema
+  (`scope`/`flightNumbers`/`fareTypes`/`anyPrice`/`travelers`/
+  `expiresAt` in `lib/watchStore.ts`); the in-app checker
+  (`app/useWatches.ts`) honours all of it, hits still require
+  `source === "live"`. The standalone "+ Set a trap" flow and its
+  standing defaults ($50, nonstop, ≥8:30 AM) are unchanged. NOTE:
+  the external push poller still evaluates classic fields only
+  (GoWild ≤ maxPrice on the primary pair) — dialog alerts with
+  other fare types or flight scope are honoured in-app and
+  degrade to the classic approximation for push.
+- **Pax (ADT) is REAL**: Frontier's feed honours ADT — fares are
+  per-person, availability is party-size aware (verified Dec 16:
+  ADT=2 changed seat buckets and prices on MCO→SJU). ADT is wired
+  through the fare fetch, the fare-cache keys (ADT=1 keeps the
+  legacy key; ADT>1 appends `-a${adt}`), /api/fares + /api/scan +
+  /api/calendar, and the booking deep link. Watches default to
+  ADT=1; alert-dialog travelers override per watch.
+- **Warm cream text**: primary text token is `#F4F0E6`, muted
+  `#9A958A` (the earlier build rendered too cold/white).
+- **Page-size deploy cap**: `app/page.tsx` must stay under ~97KB
+  raw (the file-based deploy CLI caps a single argument at
+  131,072 bytes ≈ 97.8KB of base64'd file). Extracted engines
+  live in `app/useWatches.ts` and `app/useHunt.ts`; shared UI in
+  `app/components.tsx`, types in `app/types.ts`, pure helpers in
+  `app/helpers.ts`.
 - **Sports data**: `/api/games` proxies ESPN's public scoreboard API
   (free, no key; NBA/NFL/MLB/NHL; 10-min server cache; honest
   `source:"error"` + empty list on failure — never fabricated games).
@@ -244,6 +324,79 @@ exact"):
   skipWaiting, clients.claim), so nothing pins a client to an old
   build server-side. A stuck view is a pre-dark page held in memory
   by the phone's PWA — a full close/reopen loads the current build.
+
+## Dec 16 (evening) — rendered-verification fix pass
+
+A rendered browser check of production (Dec 16, 5:11 PM CT) after the
+parity rebuild found 10 defects; root causes and fixes:
+
+- **Per-leg breakdown missing + "NONSTOP" centre label on 1-stop
+  cards**: the fare bank held entries written by the pre-M2 parser,
+  which had no `segments`. The card fell back to one combined row and
+  the centre label defaulted to "Nonstop". Fix: `lib/frontier.ts`
+  treats any banked entry whose flights lack `segments` as legacy —
+  never fresh, always served stale with background revalidation
+  (`isLegacyBankEntry`, in both `fetchRouteCached` and
+  `peekRouteCache`, so scan/calendar revalidate them too). Client
+  hardening in `FlightCard`: the connection code falls back to
+  Frontier's own `stopsText` ("1 Stop BWI"), and the centre label can
+  only say Nonstop when `stops === 0`.
+- **Durations wrapped modulo 24h**: Frontier formats >24h itineraries
+  as "1 day(s) 3 hrs 47 min"; `durationMinutes` ignored the day
+  component (27h47m rendered "3h 47m"). It now counts days.
+- **Blank-price cards**: Frontier genuinely returns some itineraries
+  with ALL fare fields null (verified live: F9 2205+1973 ORD→DFW,
+  F9 2292+3097 MDW→DFW, Dec 17 2026). `FlightCard` renders an
+  explicit "No fares returned" headline state — never a blank block,
+  never an invented price.
+- **Map view dead on route searches**: `MapBoard` was only wired into
+  the Everywhere board branch; the route-results section ignored
+  `resultView`. Route mode now synthesizes one pin entry per actual
+  destination airport (cheapest per class across its flights) and
+  swaps list ↔ map on the toggle. Leaflet itself was never the
+  problem (its CSS chunk was bundled all along).
+- **Hunt form not a single card**: `.panel` is transparent by design
+  and `.hunt-card` had no rule of its own, so the field groups read as
+  separate stacked panels. `.hunt-card` now carries the enclosing
+  card (surface bg, 1px border, 14px radius, padding).
+- **Standard fare price colour**: `--std` was the accent orange-red;
+  spec is cream — `--std` is now `#F4F0E6`.
+- **Cream-text audit**: every text rule in source AND in the served
+  production bundle resolves to `--text: #F4F0E6` / `--muted:
+  #9A958A`; there is exactly one `--text` definition and no competing
+  cold-white/grey text rule anywhere (bundle grep evidence, Dec 16
+  evening). No code change was needed beyond `--std`.
+- **Depart default**: fresh state defaults to tomorrow (initial
+  `useState` = today+1; production SSR HTML shows "Thu, Dec 17" on
+  Dec 16). A checker seeing Dec 18 was seeing their own persisted
+  `gowild-board-ui-v1` localStorage from an earlier session — the
+  restore effect applies any stored date ≥ today. Behaviour left
+  as-is, deliberately.
+- **Peak tile border**: `.dp-cell.peak` / `.dp-swatch.peak` gained an
+  inset box-shadow ring in `#7A2436` so the border reads at spec
+  weight.
+
+### Fix round 2 (Dec 16, later evening — rendered re-check, 6:11 PM CT)
+
+Two defects survived the fix pass above:
+
+- **Map basemap was CARTO watermark tiles**: basemaps.cartocdn.com
+  (and its legacy Fastly mirror) now answers EVERY tile request with
+  the same 2513-byte "API KEY REQUIRED carto.com/basemaps/api/key"
+  placeholder PNG — verified from the sandbox across zooms/coords,
+  with/without Referer and browser UA. The endpoint is keyed in
+  practice despite the keyless-looking URL. `MapBoard` now uses the
+  keyless Esri World Dark Gray Canvas (Base + Reference overlay,
+  `server.arcgisonline.com`, tile order z/y/x, maxNativeZoom 16).
+- **Per-leg breakdown still missing in the metro Hunt flow**: the
+  ORD→DFW 2026-12-17 bank entry was legacy (no `segments`) and the
+  stale-while-revalidate path kept serving it — the fire-and-forget
+  revalidation was never registered with `after()`, so Vercel froze
+  it at response end and the bank never healed (a blocking `fresh=1`
+  fetch healed it instantly, proving the parser/feed were fine).
+  `fetchRouteCached` now heals a legacy entry INLINE with a deduped
+  blocking fetch (legacy copy only as a failure fallback), and the
+  ordinary stale-path revalidation is registered with `after()`.
 
 ## Pre-warm crawler
 
@@ -296,3 +449,37 @@ pre-fills it continuously.
 - `public/sw.js`, `public/manifest.webmanifest`, `public/icons/`
   (icons regenerable via `scripts/gen-icons.mjs`)
 - `reviews/` — Dec 16, 2026 design, UX, and QA reports
+
+## Dec 16 (night) — full parity rebuild vs the LIVE app
+
+A signed-in walk of the real FlyGoWild app (specs/flygowild-live-app-
+spec-2026-12-16.md) replaced the screenshot spec as ground truth; the
+gap list is specs/parity-gaps-2026-12-16.md and the run log is
+reviews/parity-rebuild-log-2026-12-16.md. Shipped that night, in order:
+M1 fare-variant accumulation in the bank + fare-row board + By city/All
+flights; Blob-budget consolidation (farecache2/ — one doc per
+origin+date; legacy farecache/ is read-only fallback; list() removed
+from hot paths; skip-unchanged writes); M2 full 95-airport catalogue
+with regions + their 6 Areas (LA's badge is "LAX", internal code stays
+LAA; DFX/HTX still expand but aren't in the dropdown) + full-coverage
+scan (every origin walks the whole catalogue, curated order first);
+M3 date-picker semantics (bookable today..+10, peak = corner triangle
+in-window / solid pink out-of-window, selected number white, popover
+stays open on select); M4 multi-select places + Pax 1–9 popover +
+fresh loads no longer restore From/To; M5 "Trap this fare" dialog
+($1 stepper prefilled at the tapped fare; standalone trap sheet and
+its owner defaults unchanged); M6 DayTripper discovery (From-only,
+Leave/Back-by, pairs banked fares serially); M7 weather chips
+(/api/weather → Open-Meteo, honest nulls); M8 app shell (hamburger nav;
+Alerts = "Air Traffic Control" with the traps list moved there;
+History = "THE LOG", localStorage, tap replays a hunt; Profile with
+search defaults incl. home-airport prefill and Show-weather, local
+hunts-today counter, no fake plan limits); M9 map pin bottom sheet +
+price-based pin colours (Esri tiles stay); themes (6 presets in
+Profile > Appearance, token-completeness checked; default tokens
+unchanged). NOT built: onboarding flow, Scouty. The fare warmer's
+driver cron is OFF by owner order (Dec 16 ~7:46 PM CT) — do not
+restart it; the bank ages between hunts and labels say so. Blob free
+tier still doesn't fit 5-minute watch polling (see the log's Blob
+entry) — cadence/plan calls are the owner's. page.tsx is at the
+deploy cap (~97 KB): extract before adding anything to it.

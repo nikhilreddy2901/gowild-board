@@ -47,6 +47,25 @@ export interface Watch {
   /** Minutes after midnight; only buzz for departures at/after this. Null = any time. Defaults to 510 (8:30 AM). */
   departAfter: number | null;
   createdAt: string; // ISO
+  /**
+   * Flight-alert extension (FlyGoWild alert dialog, Dec 16 2026) — all
+   * optional and backward-compatible: records without them are classic
+   * route traps (GoWild at/under maxPrice, standing rules apply).
+   * Readers that don't know the fields keep the classic behaviour on the
+   * primary airport pair.
+   */
+  /** "flight" = only this exact itinerary; "route" = any flight that route/day. */
+  scope?: "flight" | "route";
+  /** For scope "flight": the itinerary's flight numbers, e.g. "F9 4064 + F9 3787". */
+  flightNumbers?: string;
+  /** Fare classes to watch (subset of gowild/den/standard). Absent = GoWild only. */
+  fareTypes?: ("gowild" | "den" | "standard")[];
+  /** True when the alert fires on ANY price in the watched classes. */
+  anyPrice?: boolean;
+  /** Passenger count fares are checked for (feed honours ADT). Default 1. */
+  travelers?: number;
+  /** ISO instant after which the alert no longer fires. */
+  expiresAt?: string;
 }
 
 export const DEFAULT_NONSTOP_ONLY = true;
@@ -55,6 +74,31 @@ export const DEFAULT_DEPART_AFTER = 510; // 8:30 AM — his standing rule
 const memory = new Map<string, Watch>();
 /** Blob URLs learned from put/list results, so delete needs no list call. */
 const urlById = new Map<string, string>();
+
+/**
+ * Blob budget: last listWatches() result held in memory. The list is
+ * read on every UI load and every external poller pass, and each Blob
+ * read is a list() + one GET per watch — but watches change rarely, so
+ * a snapshot younger than this is served from memory instead. Saves
+ * and deletes through this instance update the snapshot in place;
+ * a watch changed through ANOTHER instance appears at most this long
+ * late (bounded, and it can only delay a check, never fabricate one).
+ */
+const LIST_SNAPSHOT_TTL_MS = 60 * 1000;
+let listSnapshot: { at: number; watches: Watch[] } | null = null;
+
+function snapshotUpsert(watch: Watch): void {
+  memory.set(watch.id, watch);
+  if (!listSnapshot) return;
+  const i = listSnapshot.watches.findIndex((w) => w.id === watch.id);
+  if (i >= 0) listSnapshot.watches[i] = watch;
+  else listSnapshot.watches.push(watch);
+}
+
+function snapshotRemove(id: string): void {
+  if (!listSnapshot) return;
+  listSnapshot.watches = listSnapshot.watches.filter((w) => w.id !== id);
+}
 
 function blobEnabled(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
@@ -98,13 +142,17 @@ export async function saveWatch(
       abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
     });
     urlById.set(watch.id, res.url);
-  } else {
-    memory.set(watch.id, watch);
   }
+  // Hold it in memory either way: the snapshot below (and any in-flight
+  // list) then already has this instance's own saves without a re-read.
+  snapshotUpsert(watch);
   return watch;
 }
 
 export async function listWatches(): Promise<Watch[]> {
+  if (listSnapshot && Date.now() - listSnapshot.at < LIST_SNAPSHOT_TTL_MS) {
+    return [...listSnapshot.watches];
+  }
   const watches: Watch[] = [];
   if (blobEnabled()) {
     try {
@@ -127,40 +175,55 @@ export async function listWatches(): Promise<Watch[]> {
         }),
       );
       for (const w of fetched) if (w) watches.push(normalize(w));
+      // The Blob list is authoritative for Blob-backed watches: prune
+      // memory copies of watches another instance deleted, so the
+      // memory merge below can't resurrect them. (Ids this instance
+      // only ever held in memory aren't in urlById and stay untouched —
+      // except its own Blob saves, whose ids ARE in urlById and which
+      // the list just returned, so they survive.)
+      const fetchedIds = new Set(watches.map((w) => w.id));
+      for (const id of [...urlById.keys()]) {
+        if (!fetchedIds.has(id)) {
+          urlById.delete(id);
+          memory.delete(id);
+        }
+      }
     } catch {
       /* fall through to memory */
     }
   }
   for (const w of memory.values()) watches.push(normalize(w));
   const seen = new Set<string>();
-  return watches
+  const out = watches
     .filter((w) => {
       if (!w?.id || seen.has(w.id)) return false;
       seen.add(w.id);
       return true;
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+  listSnapshot = { at: Date.now(), watches: out };
+  return [...out];
 }
 
 export async function deleteWatch(id: string): Promise<boolean> {
   const had = memory.delete(id);
+  snapshotRemove(id);
   if (blobEnabled()) {
     try {
-      const { del, list } = await import("@vercel/blob");
+      const { del, head } = await import("@vercel/blob");
       const known = urlById.get(id);
       if (known) {
         await del(known, { abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS) });
         urlById.delete(id);
         return true;
       }
-      const { blobs } = await list({
-        prefix: `watches/${id}`,
+      // Blob budget: the key is exact (`watches/<id>.json`) — head() it
+      // for the URL instead of the old list() prefix scan.
+      const meta = await head(`watches/${id}.json`, {
         abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
-      });
-      if (blobs.length) {
-        await del(blobs.map((b) => b.url), {
-          abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
-        });
+      }).catch(() => null);
+      if (meta) {
+        await del(meta.url, { abortSignal: AbortSignal.timeout(WRITE_TIMEOUT_MS) });
         return true;
       }
     } catch {

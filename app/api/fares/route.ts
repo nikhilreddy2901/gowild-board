@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
   }
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const adtRaw = Number(req.nextUrl.searchParams.get("adt") ?? "1");
-  const adt = Number.isFinite(adtRaw) ? Math.min(6, Math.max(1, Math.trunc(adtRaw))) : 1;
+  const adt = Number.isFinite(adtRaw) ? Math.min(9, Math.max(1, Math.trunc(adtRaw))) : 1;
   try {
     const result = await fetchRouteCached(origin, destination, date, { fresh, adt });
     const { live: _live, stale, ...rest } = result;

@@ -38,6 +38,23 @@ export interface FlightSegment {
   duration: string;
 }
 
+/**
+ * One observed fare set for a flight, from a single live fetch. A single
+ * Frontier response carries each itinerary ONCE — the "same flight at
+ * many prices" rows in other apps are accumulated observations over
+ * repeated crawls. We do the same honestly: every live fetch banks its
+ * fare set as a variant (see mergeFareVariants), so the board can show
+ * every price a flight has actually been seen at, labelled by fetch.
+ */
+export interface FareVariant {
+  goWild: number | null;
+  goWildSeats: string | null;
+  discountDen: number | null;
+  cash: number | null;
+  /** Epoch ms of the live fetch that observed this fare set. */
+  fetchedAt: number;
+}
+
 export interface FlightFare {
   flightNumbers: string;
   departISO: string;
@@ -56,6 +73,10 @@ export interface FlightFare {
   nextDayArrival: boolean;
   /** Per-leg segments from the raw FlightData legs (FlyGoWild FLIGHTS breakdown). */
   segments: FlightSegment[];
+  /** Fare sets observed for this flight across live fetches, cheapest
+   *  GoWild first. The flight's own fare fields always mirror the NEWEST
+   *  fetch; variants are the accumulated history (current set included). */
+  variants?: FareVariant[];
 }
 
 export interface RouteResult {
@@ -290,8 +311,9 @@ export async function fetchRouteLive(
 //      separate instances for concurrent aggregate calls, so it cannot be
 //      the only layer: a calendar run used to land on a cold instance and
 //      re-hammer Frontier for all 31 days at once (the Bug 2 blocker).
-//   2. Vercel Blob, one JSON doc per route+day at `farecache/<O>-<D>-<date>.json`
-//      — shared across instances, so any day fetched once by ANY endpoint is
+//   2. Vercel Blob, one consolidated JSON doc per origin+date at
+//      `farecache2/<O>-<date>.json` (see the Blob layer below) — shared
+//      across instances, so any day fetched once by ANY endpoint is
 //      reused by all of them until it ages out, and repeated calendar/scan
 //      runs get progressively more reliable instead of re-hammering Frontier.
 const cache = new Map<string, { at: number; result: RouteResult }>();
@@ -336,6 +358,24 @@ interface LiveFetchOpts {
   adt?: number;
 }
 
+/**
+ * Bank entries written before the M2 parser wired per-leg segments lack
+ * `segments` at runtime (the lib type marks it required; old banked JSON
+ * predates it). Serving one as-is breaks the card anatomy — no per-leg
+ * FLIGHTS breakdown, and the centre label cannot name the connection.
+ * Fix round 2 (Dec 16 evening): a legacy entry is never served to a
+ * blocking caller at all — fetchRouteCached heals it inline with a
+ * deduped live fetch and only falls back to the legacy copy when that
+ * fetch fails. The earlier stale-while-revalidate handling could not
+ * heal the bank in practice: the fire-and-forget revalidation was not
+ * registered with after(), so Vercel froze it when the response ended
+ * (verified live: ORD→DFW 2026-12-17 stayed segment-less for hours
+ * while a single blocking fresh fetch healed it instantly).
+ */
+function isLegacyBankEntry(result: RouteResult): boolean {
+  return result.flights.length > 0 && result.flights.some((f) => f.segments === undefined);
+}
+
 /** Cache key for a route+day. ADT=1 keeps the legacy key so the existing bank stays valid. */
 function routeKey(origin: string, destination: string, date: string, adt = 1): string {
   return adt > 1
@@ -374,8 +414,22 @@ async function fetchLiveWithRetry(
 }
 
 // --- Blob layer of the shared fare cache (best-effort; memory still works without it) ---
+//
+// Blob budget (Dec 16, 2026): the account hit 75% of the free tier's
+// 10,000 Simple Requests/month, and the old layout spent them worst —
+// one doc per route+day at `farecache/<O>-<D>-<date>.json`, so a cold
+// scan paid a head()+GET for EVERY destination. The bank now lives in
+// ONE consolidated doc per origin+date+ADT at
+// `farecache2/<O>-<date>.json` (ADT>1: `...-a<adt>.json`), shaped
+// `{ routes: { <DEST>: { fetchedAt, flights } } }`: a single head+GET
+// on a memory miss fills every destination for that origin+date, and
+// the doc is then held in this instance's memory, so the common write
+// is a single put with no preceding read. Legacy `farecache/` docs are
+// a read-only fallback (consulted only when the consolidated doc lacks
+// that destination) and are never written again.
 
 const BLOB_CACHE_PREFIX = "farecache/";
+const BLOB_CACHE2_PREFIX = "farecache2/";
 const BLOB_TIMEOUT_MS = 8000;
 
 function blobEnabled(): boolean {
@@ -387,6 +441,142 @@ interface FareCacheDoc {
   flights: FlightFare[];
 }
 
+interface ConsolCacheDoc {
+  routes: Record<string, FareCacheDoc>;
+}
+
+/** Consolidated-doc key: one doc per origin+date (+ADT when >1). */
+function consolKey(origin: string, date: string, adt = 1): string {
+  return adt > 1 ? `${origin}-${date}-a${adt}` : `${origin}-${date}`;
+}
+
+const consolDocs = new Map<string, ConsolCacheDoc>();
+const consolInflight = new Map<string, Promise<ConsolCacheDoc | null>>();
+
+function entryToRouteResult(
+  origin: string,
+  destination: string,
+  date: string,
+  adt: number,
+  entry: FareCacheDoc,
+): { at: number; result: RouteResult } {
+  return {
+    at: entry.fetchedAt,
+    result: {
+      origin,
+      destination,
+      date,
+      flights: entry.flights,
+      live: true,
+      fetchedAt: entry.fetchedAt,
+      stale: false,
+      adt,
+    },
+  };
+}
+
+/**
+ * Load the consolidated doc for an origin+date+ADT into memory (one
+ * head+GET, deduped across concurrent callers), filling the per-route
+ * memory cache for every destination it carries. Returns the held doc
+ * (possibly empty, when none exists yet), or null when Blob is off or
+ * the read genuinely failed — in the null case the doc is NOT cached,
+ * so a later write still reads before it writes (never blind-overwrite
+ * a doc this instance hasn't read).
+ */
+async function loadConsolDoc(
+  origin: string,
+  date: string,
+  adt: number,
+  timeoutMs: number,
+): Promise<ConsolCacheDoc | null> {
+  if (!blobEnabled()) return null;
+  const ck = consolKey(origin, date, adt);
+  const held = consolDocs.get(ck);
+  if (held) return held;
+  const pending = consolInflight.get(ck);
+  if (pending) return pending;
+  const p = (async (): Promise<ConsolCacheDoc | null> => {
+    try {
+      const { head } = await import("@vercel/blob");
+      const meta = await head(`${BLOB_CACHE2_PREFIX}${ck}.json`, {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+      }).catch(() => null);
+      const doc: ConsolCacheDoc = { routes: {} };
+      if (meta) {
+        const res = await fetch(meta.url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) return null; // doc exists but unread — do not cache a guess
+        const raw = (await res.json()) as ConsolCacheDoc;
+        if (!raw || typeof raw !== "object" || typeof raw.routes !== "object" || !raw.routes) {
+          return null;
+        }
+        for (const [dest, entry] of Object.entries(raw.routes)) {
+          if (entry && typeof entry.fetchedAt === "number" && Array.isArray(entry.flights)) {
+            doc.routes[dest] = entry;
+          }
+        }
+      }
+      consolDocs.set(ck, doc);
+      for (const [dest, entry] of Object.entries(doc.routes)) {
+        const rk = routeKey(origin, dest, date, adt);
+        if (!cache.has(rk)) cache.set(rk, entryToRouteResult(origin, dest, date, adt, entry));
+      }
+      return doc;
+    } catch {
+      return null;
+    } finally {
+      consolInflight.delete(ck);
+    }
+  })();
+  consolInflight.set(ck, p);
+  return p;
+}
+
+/**
+ * Legacy misses are PERMANENT: nothing writes `farecache/` anymore, so
+ * a route+day with no legacy doc today will never have one. Remember
+ * misses for the instance's lifetime, or every scan/calendar peek for
+ * an unbanked destination would re-pay a head() forever. (Legacy hits
+ * land in the per-route memory cache, so they need no such guard.)
+ */
+const legacyMisses = new Set<string>();
+
+/** Legacy per-route doc read — read-only fallback, never written. */
+async function readLegacyBlobCache(
+  key: string,
+  origin: string,
+  destination: string,
+  date: string,
+  timeoutMs: number,
+  adt: number,
+): Promise<{ at: number; result: RouteResult } | null> {
+  if (!blobEnabled()) return null;
+  if (legacyMisses.has(key)) return null;
+  try {
+    const { head } = await import("@vercel/blob");
+    const meta = await head(`${BLOB_CACHE_PREFIX}${key}.json`, {
+      abortSignal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => null);
+    if (!meta) {
+      legacyMisses.add(key);
+      return null;
+    }
+    const res = await fetch(meta.url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as FareCacheDoc;
+    if (typeof doc?.fetchedAt !== "number" || !Array.isArray(doc.flights)) return null;
+    return entryToRouteResult(origin, destination, date, adt, doc);
+  } catch {
+    return null;
+  }
+}
+
 async function readBlobCache(
   key: string,
   origin: string,
@@ -396,45 +586,55 @@ async function readBlobCache(
   adt = 1,
 ): Promise<{ at: number; result: RouteResult } | null> {
   if (!blobEnabled()) return null;
-  try {
-    const { head } = await import("@vercel/blob");
-    const meta = await head(`${BLOB_CACHE_PREFIX}${key}.json`, {
-      abortSignal: AbortSignal.timeout(timeoutMs),
-    }).catch(() => null);
-    if (!meta) return null;
-    const res = await fetch(meta.url, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return null;
-    const doc = (await res.json()) as FareCacheDoc;
-    if (typeof doc?.fetchedAt !== "number" || !Array.isArray(doc.flights)) return null;
-    return {
-      at: doc.fetchedAt,
-      result: {
-        origin,
-        destination,
-        date,
-        flights: doc.flights,
-        live: true,
-        fetchedAt: doc.fetchedAt,
-        stale: false,
-        adt,
-      },
-    };
-  } catch {
-    return null;
-  }
+  // Consolidated doc first: one load fills every destination for the
+  // origin+date; only a destination it lacks falls through to legacy.
+  const doc = await loadConsolDoc(origin, date, adt, timeoutMs);
+  const entry = doc?.routes[destination];
+  if (entry) return entryToRouteResult(origin, destination, date, adt, entry);
+  return readLegacyBlobCache(key, origin, destination, date, timeoutMs, adt);
+}
+
+/**
+ * Serialized flights payload for the skip-unchanged comparison, with
+ * fare-variant `fetchedAt` stamps stripped: a re-fetch that observes
+ * the identical fare sets (only the observation timestamps moved) is
+ * not a change worth a Blob put.
+ */
+function flightsFingerprint(flights: FlightFare[]): string {
+  return JSON.stringify(flights, (k, v) => (k === "fetchedAt" ? undefined : v));
 }
 
 function persistBlobCache(result: RouteResult): void {
   if (!blobEnabled()) return;
-  const key = routeKey(result.origin, result.destination, result.date, result.adt ?? 1);
+  const adt = result.adt ?? 1;
+  const ck = consolKey(result.origin, result.date, adt);
   const write = async () => {
     try {
+      // Merge into the consolidated doc. When this instance already
+      // holds the doc (the common case — it loaded it to serve reads,
+      // or banked an earlier route into it) this is a pure memory hit
+      // and the write below is a single put with no preceding read.
+      // Otherwise loadConsolDoc does the one head+GET first; a failed
+      // load aborts the write rather than blind-overwriting a doc this
+      // instance has never read.
+      const doc = await loadConsolDoc(result.origin, result.date, adt, BLOB_TIMEOUT_MS);
+      if (!doc) return;
+      const existing = doc.routes[result.destination];
+      if (existing && flightsFingerprint(existing.flights) === flightsFingerprint(result.flights)) {
+        // Skip-unchanged: the banked payload already says exactly
+        // this, so the put would buy nothing. Effect on fetchedAt
+        // semantics: the route's banked fetchedAt stays at the last
+        // fetch whose payload actually CHANGED (plus variant-churn
+        // fetches). That keeps the honesty labels truthful — they can
+        // only ever UNDER-claim freshness (an entry whose identical
+        // payload was re-observed ages on schedule and revalidates
+        // sooner), never present data as fresher than the fetch that
+        // produced the payload being served.
+        return;
+      }
+      doc.routes[result.destination] = { fetchedAt: result.fetchedAt, flights: result.flights };
       const { put } = await import("@vercel/blob");
-      const doc: FareCacheDoc = { fetchedAt: result.fetchedAt, flights: result.flights };
-      await put(`${BLOB_CACHE_PREFIX}${key}.json`, JSON.stringify(doc), {
+      await put(`${BLOB_CACHE2_PREFIX}${ck}.json`, JSON.stringify(doc), {
         access: "public",
         addRandomSuffix: false,
         allowOverwrite: true,
@@ -456,6 +656,80 @@ function persistBlobCache(result: RouteResult): void {
   }
 }
 
+// --- Fare-variant accumulation ---
+// Every fresh live result is merged with the previously banked entry for
+// the same route+day before banking, so each flight accumulates the fare
+// sets it has been OBSERVED at (its variants). The flight list and each
+// flight's own fare fields always come from the NEWEST fetch — a flight
+// that vanished from the schedule drops out, variants and all.
+
+const MAX_VARIANTS = 12;
+
+/** A flight's current fare fields as a variant, or null when the fetch
+ *  carried no fares at all for it (nothing worth remembering). */
+function variantOf(f: FlightFare, fetchedAt: number): FareVariant | null {
+  if (f.goWild == null && f.discountDen == null && f.cash == null) return null;
+  return {
+    goWild: f.goWild,
+    goWildSeats: f.goWildSeats,
+    discountDen: f.discountDen,
+    cash: f.cash,
+    fetchedAt,
+  };
+}
+
+function mergeVariants(
+  oldFlight: FlightFare | undefined,
+  oldFetchedAt: number,
+  newFlight: FlightFare,
+  newFetchedAt: number,
+): FareVariant[] {
+  // Union of the old flight's accumulated variants, the old flight's own
+  // current fares (banked before variants existed, or the set its
+  // variants were built from), and the new flight's current fares —
+  // deduped by the fare triple, keeping the newest observation (and its
+  // seat string) for each distinct price set.
+  const byPrice = new Map<string, FareVariant>();
+  const add = (v: FareVariant | null) => {
+    if (!v) return;
+    const k = `${v.goWild}|${v.discountDen}|${v.cash}`;
+    const prev = byPrice.get(k);
+    if (!prev || v.fetchedAt >= prev.fetchedAt) byPrice.set(k, v);
+  };
+  if (oldFlight) {
+    for (const v of oldFlight.variants ?? []) add(v);
+    add(variantOf(oldFlight, oldFetchedAt));
+  }
+  add(variantOf(newFlight, newFetchedAt));
+  return [...byPrice.values()]
+    .sort(
+      (a, b) =>
+        (a.goWild ?? Infinity) - (b.goWild ?? Infinity) ||
+        b.fetchedAt - a.fetchedAt ||
+        (a.cash ?? Infinity) - (b.cash ?? Infinity),
+    )
+    .slice(0, MAX_VARIANTS);
+}
+
+/** Merge a fresh live result with the previously banked entry (if any):
+ *  flights are keyed by flight numbers + departure instant; only flights
+ *  in the NEW result survive, each carrying its accumulated variants. */
+function mergeFareVariants(oldResult: RouteResult | null, newResult: RouteResult): RouteResult {
+  const oldByKey = new Map(
+    (oldResult?.flights ?? []).map((f) => [`${f.flightNumbers}|${f.departISO}`, f] as const),
+  );
+  const flights = newResult.flights.map((f) => {
+    const variants = mergeVariants(
+      oldByKey.get(`${f.flightNumbers}|${f.departISO}`),
+      oldResult?.fetchedAt ?? newResult.fetchedAt,
+      f,
+      newResult.fetchedAt,
+    );
+    return variants.length ? { ...f, variants } : f;
+  });
+  return { ...newResult, flights };
+}
+
 function fetchDeduped(
   origin: string,
   destination: string,
@@ -466,10 +740,28 @@ function fetchDeduped(
   const existing = inflight.get(key);
   if (existing) return existing;
   const p = fetchLiveWithRetry(origin, destination, date, opts)
-    .then((result) => {
-      cache.set(key, { at: result.fetchedAt, result });
-      persistBlobCache(result);
-      return result;
+    .then(async (result) => {
+      // Merge against the freshest known banked entry: the in-memory one
+      // (fetchRouteCached already resolved a Blob entry into memory when
+      // it consulted the bank), else — e.g. a background revalidation on
+      // a cold instance — the Blob doc itself, whose flights already
+      // carry previously merged variants forward.
+      let old = cache.get(key)?.result ?? null;
+      if (!old) {
+        const shared = await readBlobCache(
+          key,
+          origin,
+          destination,
+          date,
+          PEEK_BLOB_TIMEOUT_MS,
+          opts?.adt ?? 1,
+        );
+        old = shared?.result ?? null;
+      }
+      const merged = mergeFareVariants(old, result);
+      cache.set(key, { at: merged.fetchedAt, result: merged });
+      persistBlobCache(merged);
+      return merged;
     })
     .finally(() => {
       inflight.delete(key);
@@ -509,16 +801,42 @@ export async function fetchRouteCached(
     }
   }
   const age = entry ? Date.now() - entry.at : Infinity;
+  const legacy = entry ? isLegacyBankEntry(entry.result) : false;
+
+  if (!opts?.fresh && entry && legacy) {
+    // Legacy (pre-segments) bank entry: heal it INLINE. Serving it —
+    // even flagged stale — hands the client a payload whose flight
+    // cards cannot render their per-leg breakdown, and the background
+    // revalidation that was supposed to replace it gets frozen by the
+    // runtime once the response ends. A blocking deduped fetch costs
+    // one cold-fetch latency, exactly once per legacy route+day: the
+    // healed copy banks over it and it is never legacy again. Only a
+    // failed fetch falls back to the legacy copy (flagged stale).
+    try {
+      return await fetchDeduped(origin, destination, date, opts);
+    } catch {
+      return { ...entry.result, stale: true };
+    }
+  }
 
   if (!opts?.fresh && entry) {
     if (age < FRESH_MS) return entry.result;
     if (age < STALE_MS) {
       // Stale-while-revalidate: hand back the last live data immediately and
-      // refresh behind the scenes so the board rarely shows empty.
+      // refresh behind the scenes so the board rarely shows empty. The
+      // refresh is registered with after() so the runtime keeps it alive
+      // past the response; a bare fire-and-forget promise gets frozen.
       if (opts?.revalidate !== false) {
-        void fetchDeduped(origin, destination, date, opts).catch(() => {
-          /* background refresh is best-effort */
-        });
+        const refresh = () => {
+          void fetchDeduped(origin, destination, date, opts).catch(() => {
+            /* background refresh is best-effort */
+          });
+        };
+        try {
+          after(refresh);
+        } catch {
+          refresh();
+        }
       }
       return { ...entry.result, stale: true };
     }
@@ -573,7 +891,13 @@ export async function peekRouteCache(
   }
   if (!entry) return null;
   const ageMs = Math.max(0, Date.now() - entry.at);
-  return { result: entry.result, ageMs, fresh: ageMs < FRESH_MS, stale: ageMs >= FRESH_MS };
+  const legacy = isLegacyBankEntry(entry.result);
+  return {
+    result: entry.result,
+    ageMs,
+    fresh: ageMs < FRESH_MS && !legacy,
+    stale: ageMs >= FRESH_MS || legacy,
+  };
 }
 
 /**

@@ -1,39 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { expandPlace, isMetro, metroOf } from "@/lib/airports";
-import { isPeakDay } from "@/lib/peakDays";
+import { AIRPORTS, isMetro } from "@/lib/airports";
 import type {
-  CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightFare, MergedScan,
+  CalendarDay, CalendarResponse, DataSource, FareClass, FaresResponse, FlightAlertDraft, FlightFare, MergedScan,
   GameInfo, McLeg, RouteData, ScanEntry, ScanResponse, TaggedFlight, ViewMode, Watch, WatchDraft, WatchStatus,
 } from "./types";
 import {
-  clockTime, durationMinutes, fmtDate, fmtMinutes, gamePlaces, moneyWhole, placeCityLine, prettyDate,
-  sourceShort, timeToMinutes, tzForPlace, zonedDateMinutes,
+  ALL_FARE_CLASSES, DEFAULT_WATCH, EVERYWHERE, VIEW_MODES,
+  clockTime, durationMinutes, fmtDate, fmtMinutes, gamePlaces, longDate, moneyWhole, placeCityLine, placeKey, placesLabel, prettyDate,
+  resolvePlaces, routeMapEntriesFrom, sourceShort, timeToMinutes, tzForPlace, zonedDateMinutes, zonedISOForLocal,
 } from "./helpers";
 import {
-  AlertsBanner, AirportPicker, BellIcon, CalendarPanel, DayTripCombo, DestCard, FlightCard, NotifyPanel,
-  RangeWindow, RefreshIcon, SwapIcon, WatchCard, WatchRuleFields, WatchSheet, usePushStatus,
+  AlertDialog, AlertsBanner, AirportPicker, AppHeader, BellIcon, BoardFlightsList, BoardToggle, CalIcon, CalendarPanel, DatePicker, DestCard, FlightCard, FlightCardSkeleton, ModeTabs, NotifyPanel,
+  PaxField, PlaceField, RangeWindow, ScanningBlock, SortPills, SwapIcon, WatchRuleFields, WatchSheet, usePushStatus,
+  type ScanWindow,
 } from "./components";
+import { useWeather } from "./useWeather";
+import { useWatchEngine } from "./useWatches";
+import { huntDestinations, useHuntEngine, type HuntSnapshot } from "./useHunt";
+import { useDayTripDiscovery } from "./useDayTrip";
+import { AlertsView, HistoryView, NavPanel, ProfileView, type AppView } from "./ShellViews";
+import { useHuntCounter, useHuntHistory, useHuntRecorder, type HuntHistoryEntry } from "./useHistory";
+import { useAppSettings, useHomePrefill } from "./useSettings";
+import { useMultiCityLegs } from "./useMultiCity";
+import { DayTripFields, DayTripResults } from "./DayTripUI";
+import type { DayTripShape } from "./helpers";
+import dynamic from "next/dynamic";
 
-/** Search modes (tabs mirror the reference's Hunt modes; every tab
- *  here is a working mode, never decoration). */
-const VIEW_MODES: { key: ViewMode; label: string }[] = [
-  { key: "oneway", label: "One-way" },
-  { key: "daytripper", label: "DayTripper" },
-  { key: "routefinder", label: "Route Finder" },
-  { key: "calendar", label: "Calendar" },
-  { key: "multicity", label: "Multi-City" },
-  { key: "sports", label: "Sports" },
-];
-
-const ALL_FARE_CLASSES: FareClass[] = ["standard", "den", "gowild"];
-
-const DEFAULT_WATCH: Pick<WatchDraft, "maxPrice" | "nonstopOnly" | "departAfter"> = {
-  maxPrice: 50,
-  nonstopOnly: true,
-  departAfter: 510, // After 8:30 AM — his standing rule
-};
+const MapBoard = dynamic(() => import("./MapBoard").then((m) => m.MapBoard), { ssr: false });
 
 const UI_STORAGE_KEY = "gowild-board-ui-v1";
 
@@ -41,8 +36,15 @@ const UI_STORAGE_KEY = "gowild-board-ui-v1";
 
 export default function Home() {
   const todayStr = useMemo(() => fmtDate(new Date()), []);
-  const [origin, setOrigin] = useState("DFW");
-  const [destination, setDestination] = useState<string | null>(null);
+  /** Multi-select place lists (airports / metros / [EVERYWHERE]).
+   *  Fresh loads start EMPTY — origin/destination are never persisted. */
+  const [origins, setOrigins] = useState<string[]>([]);
+  const [destinations, setDestinations] = useState<string[]>([]);
+  /** Primary singles for the modes that still think in one place
+   *  (Calendar, trap drafts): the first real place
+   *  selected, or "" / null when the side is empty or Everywhere. */
+  const origin = origins.find((c) => c !== EVERYWHERE) ?? "";
+  const destination = destinations.find((c) => c !== EVERYWHERE) ?? null;
   const [viewMode, setViewMode] = useState<ViewMode>("oneway");
   const [date, setDate] = useState(() => fmtDate(new Date(Date.now() + 24 * 3600 * 1000)));
   const [calMonth, setCalMonth] = useState(() => date.slice(0, 7));
@@ -70,15 +72,28 @@ export default function Home() {
   /** Fare classes the results must offer at least one of (all = off). */
   const [fareClasses, setFareClasses] = useState<FareClass[]>(ALL_FARE_CLASSES);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [sortBy, setSortBy] = useState<"price" | "earliest" | "shortest">("price");
+  const [sortBy, setSortBy] = useState<"price" | "earliest" | "shortest" | "az">("price");
+  /** Passengers (ADT 1–9). The Frontier feed honours ADT — fares are
+   *  per-person and availability is party-size aware — so this is wired
+   *  through every fare fetch. Watches stay ADT=1. */
+  const [pax, setPax] = useState(1);
+  /** Date-picker scan window: 0 = just the picked day, else ±N days. */
+  const [scanWindow, setScanWindow] = useState<ScanWindow>(0);
+  const [dateOpen, setDateOpen] = useState(false);
+  /** Route data for expanded cards inside window-hunt extra groups,
+   *  keyed `${o}|${d}|${date}` (kept apart from the primary routeData). */
+  const [extraRoutes, setExtraRoutes] = useState<Record<string, RouteData>>({});
+  /** One-way results presentation: list or map. */
+  const [resultView, setResultView] = useState<"list" | "map">("list");
+  /** Board presentation: destination-grouped cards or a flat flight list. */
+  const [boardView, setBoardView] = useState<"city" | "flights">("city");
 
   const [picker, setPicker] = useState<
     "origin" | "dest" | "nw-origin" | "nw-dest" | "mc-origin" | "mc-dest" | null
   >(null);
-  /* DayTripper state */
-  const [dayTrip, setDayTrip] = useState<{ out: RouteData; back: RouteData } | null>(null);
-  const [dayTripLoading, setDayTripLoading] = useState(false);
-  const [dayTripError, setDayTripError] = useState<string | null>(null);
+  /* DayTripper discovery shape (M6): Return Same/Next, Leave window
+   *  (hours, default 5 AM–12 PM), Back-by hour (default 2 AM). */
+  const [dtShape, setDtShape] = useState<DayTripShape>({ returnMode: "same", leave: [5, 12], backBy: 2 });
   /* Multi-City state */
   const [mcLegs, setMcLegs] = useState<McLeg[]>([]);
   const [mcLegIndex, setMcLegIndex] = useState(0);
@@ -98,19 +113,34 @@ export default function Home() {
   const [gameNote, setGameNote] = useState<string | null>(null);
   const [alertDraft, setAlertDraft] = useState<WatchDraft | null>(null);
   const [alertError, setAlertError] = useState<string | null>(null);
+  /** FlyGoWild alert dialog (card bell): the flight + date it targets. */
+  const [flightAlert, setFlightAlert] = useState<{
+    flight: TaggedFlight;
+    date: string;
+    /** The fare class + price the user tapped (price null when that
+     *  class has none — the dialog falls back to the cheapest class). */
+    fareClass: FareClass;
+    farePrice: number | null;
+  } | null>(null);
+  const [flightAlertError, setFlightAlertError] = useState<string | null>(null);
+  const [flightAlertSaving, setFlightAlertSaving] = useState(false);
   const [newDraft, setNewDraft] = useState<WatchDraft | null>(null);
   const [newError, setNewError] = useState<string | null>(null);
   const [savingWatch, setSavingWatch] = useState(false);
 
-  const [watches, setWatches] = useState<Watch[]>([]);
-  const [watchStatus, setWatchStatus] = useState<Record<string, WatchStatus>>({});
-  const [watchesLoaded, setWatchesLoaded] = useState(false);
 
   const [refreshing, setRefreshing] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [online, setOnline] = useState(true);
 
   const push = usePushStatus();
+
+  /* App shell (M8): nav views, settings, history, hunt counter. */
+  const [appView, setAppView] = useState<AppView>("search");
+  const [navOpen, setNavOpen] = useState(false);
+  const { settings, settingsLoaded, updateSettings } = useAppSettings();
+  const { entries: historyEntries, record: recordHistory } = useHuntHistory();
+  const { huntsToday, bump: bumpHuntCounter } = useHuntCounter();
 
   const scanCache = useRef(new Map<string, MergedScan>());
   const routeCache = useRef(new Map<string, FaresResponse>());
@@ -124,22 +154,6 @@ export default function Home() {
   const scanRepolledFor = useRef<string | null>(null);
   const calRepolledFor = useRef<string | null>(null);
 
-  const days = useMemo(() => {
-    const out: { value: string; dow: string; dom: number; mon: string; label: string }[] = [];
-    const now = new Date();
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-      out.push({
-        value: fmtDate(d),
-        dow: d.toLocaleDateString("en-US", { weekday: "short" }),
-        dom: d.getDate(),
-        mon: d.toLocaleDateString("en-US", { month: "short" }),
-        label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      });
-    }
-    return out;
-  }, []);
-
   /* ---------- persistence (UX P1-1) ---------- */
 
   // Restore-on-mount from localStorage is a one-shot external read; the
@@ -149,8 +163,6 @@ export default function Home() {
       const raw = localStorage.getItem(UI_STORAGE_KEY);
       if (raw) {
         const s = JSON.parse(raw) as Partial<{
-          origin: string;
-          destination: string | null;
           date: string;
           viewMode: ViewMode;
           nonstopOnly: boolean;
@@ -161,12 +173,15 @@ export default function Home() {
           departWindow: [number, number];
           arriveWindow: [number, number];
           fareClasses: FareClass[];
-          sortBy: "price" | "earliest" | "shortest";
+          sortBy: "price" | "earliest" | "shortest" | "az";
+          pax: number;
+          scanWindow: ScanWindow;
+          dtShape: DayTripShape;
         }>;
+        // Origin/destination are deliberately NOT restored: a fresh
+        // load starts with both fields empty (M4 fresh-load behaviour).
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        if (s.origin) setOrigin(s.origin);
         if (s.viewMode && VIEW_MODES.some((m) => m.key === s.viewMode)) setViewMode(s.viewMode);
-        if (s.destination !== undefined) setDestination(s.destination);
         if (s.date && s.date >= fmtDate(new Date())) setDate(s.date);
         if (typeof s.nonstopOnly === "boolean") setNonstopOnly(s.nonstopOnly);
         if (s.maxPrice !== undefined) setMaxPrice(s.maxPrice);
@@ -175,6 +190,15 @@ export default function Home() {
         if (Array.isArray(s.arriveWindow)) setArriveWindow(s.arriveWindow);
         if (Array.isArray(s.fareClasses) && s.fareClasses.length > 0) setFareClasses(s.fareClasses);
         if (s.sortBy) setSortBy(s.sortBy);
+        if (typeof s.pax === "number" && s.pax >= 1 && s.pax <= 9) setPax(Math.trunc(s.pax));
+        if (s.scanWindow === 0 || s.scanWindow === 3 || s.scanWindow === 5 || s.scanWindow === 7)
+          setScanWindow(s.scanWindow);
+        if (s.dtShape && (s.dtShape.returnMode === "same" || s.dtShape.returnMode === "next"))
+          setDtShape({
+            returnMode: s.dtShape.returnMode,
+            leave: Array.isArray(s.dtShape.leave) ? s.dtShape.leave : null,
+            backBy: typeof s.dtShape.backBy === "number" ? s.dtShape.backBy : null,
+          });
       }
     } catch {
       /* storage unavailable — defaults stand */
@@ -188,8 +212,6 @@ export default function Home() {
       localStorage.setItem(
         UI_STORAGE_KEY,
         JSON.stringify({
-          origin,
-          destination,
           date,
           viewMode,
           nonstopOnly,
@@ -198,12 +220,18 @@ export default function Home() {
           arriveWindow,
           fareClasses,
           sortBy,
+          pax,
+          scanWindow,
+          dtShape,
         }),
       );
     } catch {
       /* ignore */
     }
-  }, [restored, origin, destination, date, viewMode, nonstopOnly, maxPrice, departWindow, arriveWindow, fareClasses, sortBy]);
+  }, [restored, date, viewMode, nonstopOnly, maxPrice, departWindow, arriveWindow, fareClasses, sortBy, pax, scanWindow, dtShape]);
+
+  // Home airport prefills From on a fresh load when set (M8; else M4's empty default).
+  useHomePrefill(settings, settingsLoaded, setOrigins);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -225,31 +253,38 @@ export default function Home() {
    * fetches stay under the serial pacer. Entries keep their ACTUAL
    * origin airport.
    */
-  const loadScan = useCallback(async (oPlace: string, d: string, fresh = false) => {
-    const key = `${oPlace}|${d}`;
-    if (!fresh && scanCache.current.has(key)) {
-      setScan(scanCache.current.get(key)!);
-      setScanError(null);
-      return;
-    }
-    if (fresh) scanRepolledFor.current = null; // a manual refresh earns a new re-poll
-    const token = ++scanTokenRef.current;
-    setScanLoading(true);
-    setScanError(null);
-    try {
+  /** One airport's board from /api/scan (throws on HTTP failure). */
+  const fetchScanForAirport = useCallback(
+    async (o: string, d: string, adt = 1, fresh = false): Promise<ScanResponse> => {
+      const res = await fetch(
+        `/api/scan?origin=${o}&date=${d}&adt=${adt}${fresh ? "&fresh=1" : ""}`,
+      );
+      if (!res.ok) throw new Error("scan failed");
+      return (await res.json()) as ScanResponse;
+    },
+    [],
+  );
+
+  /** Fetch a merged board WITHOUT touching state (window hunts load
+   *  several dates; the picked date goes through loadScan). */
+  const fetchScanMerged = useCallback(
+    async (oPlace: string | string[], d: string, fresh = false, adt = 1): Promise<MergedScan> => {
+      const key = `${placeKey(oPlace)}|${d}|a${adt}`;
+      if (!fresh && scanCache.current.has(key)) return scanCache.current.get(key)!;
       const entries: (ScanEntry & { origin: string })[] = [];
       let refreshing = false;
       let pendingCount = 0;
       let note: string | undefined;
       let fetchedAt = new Date().toISOString();
       const kinds = new Set<string>();
-      for (const o of expandPlace(oPlace)) {
-        const res = await fetch(`/api/scan?origin=${o}&date=${d}${fresh ? "&fresh=1" : ""}`);
-        if (!res.ok) {
+      for (const o of resolvePlaces(oPlace)) {
+        let data: ScanResponse;
+        try {
+          data = await fetchScanForAirport(o, d, adt, fresh);
+        } catch {
           kinds.add("error");
           continue;
         }
-        const data = (await res.json()) as ScanResponse;
         for (const e of data.entries) entries.push({ ...e, origin: o });
         refreshing = refreshing || Boolean(data.refreshing);
         pendingCount += data.pendingCount ?? 0;
@@ -257,7 +292,6 @@ export default function Home() {
         if (!note && data.note) note = data.note;
         fetchedAt = data.fetchedAt;
       }
-      if (scanTokenRef.current !== token) return; // a newer board won
       if (entries.length === 0 && kinds.size === 1 && kinds.has("error") && !refreshing) {
         throw new Error("scan failed");
       }
@@ -268,7 +302,7 @@ export default function Home() {
             ? (kinds.values().next().value as DataSource)
             : "mixed";
       const merged: MergedScan = {
-        origin: oPlace,
+        origin: placeKey(oPlace),
         date: d,
         source,
         note,
@@ -278,23 +312,45 @@ export default function Home() {
         fetchedAt,
       };
       scanCache.current.set(key, merged);
-      setScan(merged);
-      lastLoadAt.current = Date.now();
-    } catch {
-      if (scanTokenRef.current === token) {
-        setScanError("Couldn't load fares right now. Check your connection and try again.");
+      return merged;
+    },
+    [fetchScanForAirport],
+  );
+
+  const loadScan = useCallback(
+    async (oPlace: string | string[], d: string, fresh = false, adt = 1) => {
+      const key = `${placeKey(oPlace)}|${d}|a${adt}`;
+      if (!fresh && scanCache.current.has(key)) {
+        setScan(scanCache.current.get(key)!);
+        setScanError(null);
+        return;
       }
-    } finally {
-      if (scanTokenRef.current === token) setScanLoading(false);
-    }
-  }, []);
+      if (fresh) scanRepolledFor.current = null; // a manual refresh earns a new re-poll
+      const token = ++scanTokenRef.current;
+      setScanLoading(true);
+      setScanError(null);
+      try {
+        const merged = await fetchScanMerged(oPlace, d, fresh, adt);
+        if (scanTokenRef.current !== token) return; // a newer board won
+        setScan(merged);
+        lastLoadAt.current = Date.now();
+      } catch {
+        if (scanTokenRef.current === token) {
+          setScanError("Couldn't load fares right now. Check your connection and try again.");
+        }
+      } finally {
+        if (scanTokenRef.current === token) setScanLoading(false);
+      }
+    },
+    [fetchScanMerged],
+  );
 
   const fetchRoute = useCallback(
-    async (o: string, dst: string, d: string, fresh = false): Promise<FaresResponse> => {
-      const key = `${o}|${dst}|${d}`;
+    async (o: string, dst: string, d: string, fresh = false, adt = 1): Promise<FaresResponse> => {
+      const key = `${o}|${dst}|${d}|a${adt}`;
       if (!fresh && routeCache.current.has(key)) return routeCache.current.get(key)!;
       const res = await fetch(
-        `/api/fares?origin=${o}&destination=${dst}&date=${d}${fresh ? "&fresh=1" : ""}`,
+        `/api/fares?origin=${o}&destination=${dst}&date=${d}&adt=${adt}${fresh ? "&fresh=1" : ""}`,
       );
       if (!res.ok) throw new Error("route load failed");
       const data = (await res.json()) as FaresResponse;
@@ -309,19 +365,23 @@ export default function Home() {
    * is SERIAL — one airport pair at a time — and every flight is tagged
    * with its actual origin/destination airports.
    */
+  /* ---------- watches (engine extracted to useWatches.ts) ---------- */
+  const { watches, watchStatus, watchesLoaded, loadWatches, postWatch, deleteWatchById } =
+    useWatchEngine(fetchRoute);
+
   const fetchRoutePlace = useCallback(
-    async (oPlace: string, dPlace: string, date: string, fresh = false): Promise<RouteData> => {
-      const key = `${oPlace}|${dPlace}|${date}`;
+    async (oPlace: string | string[], dPlace: string | string[], date: string, fresh = false, adt = 1): Promise<RouteData> => {
+      const key = `${placeKey(oPlace)}|${placeKey(dPlace)}|${date}|a${adt}`;
       if (!fresh && placeCache.current.has(key)) return placeCache.current.get(key)!;
       const flights: TaggedFlight[] = [];
       const kinds = new Set<string>();
       let note: string | undefined;
       let fetchedAt: string | undefined;
       let okPairs = 0;
-      for (const o of expandPlace(oPlace)) {
-        for (const dst of expandPlace(dPlace)) {
+      for (const o of resolvePlaces(oPlace)) {
+        for (const dst of resolvePlaces(dPlace)) {
           try {
-            const r = await fetchRoute(o, dst, date, fresh);
+            const r = await fetchRoute(o, dst, date, fresh, adt);
             okPairs++;
             for (const f of r.flights) flights.push({ ...f, o, d: dst });
             kinds.add(r.source);
@@ -343,8 +403,8 @@ export default function Home() {
   );
 
   const loadRouteView = useCallback(
-    async (o: string, dst: string, d: string, fresh = false) => {
-      const key = `${o}|${dst}|${d}`;
+    async (o: string | string[], dst: string | string[], d: string, fresh = false, adt = 1) => {
+      const key = `${placeKey(o)}|${placeKey(dst)}|${d}|a${adt}`;
       if (!fresh && placeCache.current.has(key)) {
         setRouteData(placeCache.current.get(key)!);
         setRouteError(null);
@@ -353,7 +413,7 @@ export default function Home() {
       setRouteLoading(true);
       setRouteError(null);
       try {
-        const data = await fetchRoutePlace(o, dst, d, fresh);
+        const data = await fetchRoutePlace(o, dst, d, fresh, adt);
         setRouteData(data);
         lastLoadAt.current = Date.now();
       } catch {
@@ -367,25 +427,52 @@ export default function Home() {
     [fetchRoutePlace],
   );
 
-  /** DayTripper: both directions for the same date, fetched serially
-   *  through the shared place cache/pacer. */
-  const loadDayTrip = useCallback(
-    async (o: string, dst: string, d: string) => {
-      setDayTripLoading(true);
-      setDayTripError(null);
-      try {
-        const out = await fetchRoutePlace(o, dst, d);
-        const back = await fetchRoutePlace(dst, o, d);
-        setDayTrip({ out, back });
-      } catch {
-        setDayTrip(null);
-        setDayTripError("Couldn't load day-trip fares — check your connection and try again.");
-      } finally {
-        setDayTripLoading(false);
-      }
-    },
-    [fetchRoutePlace],
-  );
+  /* ---------- hunt engine (extracted to useHunt.ts) ---------- */
+  const { hunt, huntExtra, hunting, scanProgress, executeHunt, stopHunt } = useHuntEngine({
+    fetchScanForAirport,
+    fetchScanMerged,
+    fetchRoute,
+    fetchRoutePlace,
+    setScan,
+    setScanError,
+    setRouteData,
+    setRouteError,
+    setRouteLoading,
+    setCalMonth,
+    setExpanded,
+    lastLoadAt,
+  });
+
+  /** Every One-way hunt funnels through here (M8): bump the per-day
+   *  counter and start from the Profile defaults (results view;
+   *  GoWild-only / nonstop-only initial filters — still changeable). */
+  const startHunt = (snap: HuntSnapshot, fresh = false) => {
+    bumpHuntCounter();
+    if (settings.onlyGoWild) setFareClasses(["gowild"]);
+    if (settings.onlyNonstop) setNonstopOnly(true);
+    setResultView(settings.defaultView);
+    void executeHunt(snap, fresh);
+  };
+
+  /** The Hunt button: snapshot the form lists and search. One-way only. */
+  const runHunt = (fresh = false) => {
+    startHunt(
+      { origins, destinations: huntDestinations(destinations), date, window: scanWindow, adt: pax },
+      fresh,
+    );
+  };
+
+  /* DayTripper discovery engine (extracted to useDayTrip.ts): scan-led
+   *  destination discovery, serial banked route pulls, shape pairing. */
+  const {
+    groups: dtGroups, running: dtRunning, progress: dtProgress,
+    error: dtError, info: dtInfo, run: runDayTrip, stop: stopDayTrip,
+  } = useDayTripDiscovery({ fetchScanMerged, fetchRoutePlace });
+
+  /* Hunt history recording (M8): finished hunts land in THE LOG. */
+  useHuntRecorder({ hunting, hunt, scan, routeData, dtRunning, dtInfo, dtGroups, record: recordHistory });
+
+
 
   /**
    * Month calendar for a PLACE pair (either side may be a metro). Pairs
@@ -394,8 +481,8 @@ export default function Home() {
    * pair that produced it (honest labels survive the merge).
    */
   const loadCalendar = useCallback(
-    async (oPlace: string, dPlace: string, month: string, fresh = false) => {
-      const key = `${oPlace}|${dPlace}|${month}`;
+    async (oPlace: string | string[], dPlace: string | string[], month: string, fresh = false, adt = 1) => {
+      const key = `${placeKey(oPlace)}|${placeKey(dPlace)}|${month}|a${adt}`;
       if (!fresh && calCache.current.has(key)) {
         calTokenRef.current++;
         setCalendar(calCache.current.get(key)!);
@@ -409,10 +496,10 @@ export default function Home() {
       setCalError(null);
       try {
         const perPair: CalendarResponse[] = [];
-        for (const o of expandPlace(oPlace)) {
-          for (const dst of expandPlace(dPlace)) {
+        for (const o of resolvePlaces(oPlace)) {
+          for (const dst of resolvePlaces(dPlace)) {
             const res = await fetch(
-              `/api/calendar?origin=${o}&destination=${dst}&month=${month}${fresh ? "&fresh=1" : ""}`,
+              `/api/calendar?origin=${o}&destination=${dst}&month=${month}&adt=${adt}${fresh ? "&fresh=1" : ""}`,
             );
             if (!res.ok) throw new Error("calendar failed");
             perPair.push((await res.json()) as CalendarResponse);
@@ -460,8 +547,8 @@ export default function Home() {
                 ? "stale"
                 : "mixed";
         const merged: CalendarResponse = {
-          origin: oPlace,
-          destination: dPlace,
+          origin: placeKey(oPlace),
+          destination: placeKey(dPlace),
           month,
           source,
           days,
@@ -482,143 +569,6 @@ export default function Home() {
     [],
   );
 
-  /* ---------- watches ---------- */
-
-  /** Does this flight satisfy the watch's own rules (P0-3)? */
-  const flightPassesWatch = useCallback((f: FlightFare, w: Watch): boolean => {
-    if (w.nonstopOnly && f.stops !== 0) return false;
-    if (w.departAfter != null) {
-      const mins = timeToMinutes(f.departISO, f.departTime);
-      if (mins == null || mins < w.departAfter) return false;
-    }
-    return true;
-  }, []);
-
-  const checkWatches = useCallback(
-    async (list: Watch[], fresh = false) => {
-      const today = fmtDate(new Date());
-      // Sequential on purpose: metro traps fan out to several airport
-      // pairs, and fan-out fetches stay serial (the server pacer is the
-      // hard law for Frontier traffic; this keeps our own calls in line
-      // too). Most checks are cache hits, so serial is fast in practice.
-      for (const w of list) {
-        if (w.date < today) {
-          setWatchStatus((s) => ({ ...s, [w.id]: { kind: "past" } }));
-          continue;
-        }
-        setWatchStatus((s) =>
-          s[w.id]?.kind === "hit" || s[w.id]?.kind === "watching"
-            ? s
-            : { ...s, [w.id]: { kind: "checking" } },
-        );
-        const checkedAt = new Date().toISOString();
-        let anyData = false;
-        let anyLive = false;
-        let best: FlightFare | null = null;
-        try {
-          for (const o of expandPlace(w.originMetro ?? w.origin)) {
-            for (const dst of expandPlace(w.destinationMetro ?? w.destination)) {
-              const data = await fetchRoute(o, dst, w.date, fresh);
-              if (data.source === "error") continue;
-              anyData = true;
-              // QA Bug 3: a HIT may only come from LIVE data. Seed or
-              // stale prices are "last verified" — they can never fire.
-              if (data.source !== "live") continue;
-              anyLive = true;
-              const gw = data.flights.filter(
-                (f) => f.goWild != null && flightPassesWatch(f, w),
-              );
-              for (const f of gw) {
-                if (!best || (f.goWild ?? Infinity) < (best.goWild ?? Infinity)) best = f;
-              }
-            }
-          }
-        } catch {
-          /* handled by anyData below */
-        }
-        if (!anyData) {
-          setWatchStatus((s) => ({ ...s, [w.id]: { kind: "error", checkedAt } }));
-          continue;
-        }
-        const hit =
-          anyLive && best && best.goWild != null && best.goWild <= w.maxPrice ? best : null;
-        setWatchStatus((s) => ({
-          ...s,
-          [w.id]: hit
-            ? { kind: "hit", checkedAt, price: hit.goWild!, seats: hit.goWildSeats }
-            : { kind: "watching", checkedAt, unverified: !anyLive },
-        }));
-      }
-    },
-    [fetchRoute, flightPassesWatch],
-  );
-
-  const loadWatches = useCallback(
-    async (fresh = false) => {
-      try {
-        const res = await fetch("/api/watches");
-        if (!res.ok) throw new Error("watches failed");
-        const data = (await res.json()) as { watches: Watch[] };
-        const today = fmtDate(new Date());
-        const current = data.watches.filter((w) => w.date >= today);
-        // Past watches are dead weight (UX P1-5): drop them server-side too.
-        for (const w of data.watches) {
-          if (w.date < today) {
-            void fetch(`/api/watches?id=${encodeURIComponent(w.id)}`, { method: "DELETE" }).catch(
-              () => {},
-            );
-          }
-        }
-        setWatches(current);
-        setWatchesLoaded(true);
-        void checkWatches(current, fresh);
-      } catch {
-        setWatchesLoaded(true);
-      }
-    },
-    [checkWatches],
-  );
-
-  /** POST a watch; an identical route+date watch is replaced, not duplicated (P2-7).
-   *  Drafts carry PLACE codes; a metro translates to its primary member
-   *  airport + the metro field, per the API's backward-compatible shape. */
-  const postWatch = useCallback(
-    async (draft: WatchDraft): Promise<boolean> => {
-      const dupe = watches.find(
-        (w) =>
-          (w.originMetro ?? w.origin) === draft.origin &&
-          (w.destinationMetro ?? w.destination) === draft.destination &&
-          w.date === draft.date,
-      );
-      if (dupe) {
-        await fetch(`/api/watches?id=${encodeURIComponent(dupe.id)}`, { method: "DELETE" }).catch(
-          () => {},
-        );
-      }
-      const toApi = (place: string) =>
-        isMetro(place)
-          ? { code: metroOf(place)!.members[0], metro: place }
-          : { code: place, metro: undefined };
-      const o = toApi(draft.origin);
-      const d = toApi(draft.destination);
-      const res = await fetch("/api/watches", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          origin: o.code,
-          destination: d.code,
-          ...(o.metro ? { originMetro: o.metro } : {}),
-          ...(d.metro ? { destinationMetro: d.metro } : {}),
-          date: draft.date,
-          maxPrice: draft.maxPrice,
-          nonstopOnly: draft.nonstopOnly,
-          departAfter: draft.departAfter,
-        }),
-      });
-      return res.ok;
-    },
-    [watches],
-  );
 
   const saveAlertWatch = useCallback(async () => {
     if (!alertDraft) return;
@@ -637,6 +587,69 @@ export default function Home() {
     }
   }, [alertDraft, postWatch, loadWatches]);
 
+  const openFlightAlert = (
+    f: TaggedFlight,
+    d: string,
+    fareClass?: FareClass,
+    farePrice?: number | null,
+  ) => {
+    setFlightAlertError(null);
+    // Callers that know the tapped fare pass it; otherwise derive the
+    // flight's headline fare (GoWild, else Den, else Standard).
+    const derived: { fareClass: FareClass; farePrice: number | null } =
+      fareClass != null
+        ? { fareClass, farePrice: farePrice ?? null }
+        : f.goWild != null
+          ? { fareClass: "gowild", farePrice: f.goWild }
+          : f.discountDen != null
+            ? { fareClass: "den", farePrice: f.discountDen }
+            : { fareClass: "standard", farePrice: f.cash };
+    setFlightAlert({ flight: f, date: d, ...derived });
+  };
+
+  /** Create the watch from the Trap dialog (extended schema; the trap
+   *  is the full spec of the alert, so the standing trap defaults —
+   *  nonstop-only, depart-after 8:30 — do NOT apply here). Always
+   *  flight-scoped on the dialog's one effective class, expiring
+   *  departure day 01:00 in the origin's timezone. */
+  const createFlightAlert = useCallback(
+    async (draft: FlightAlertDraft) => {
+      if (!flightAlert || !draft.watchPrice) return;
+      const { flight: f, date } = flightAlert;
+      setFlightAlertSaving(true);
+      setFlightAlertError(null);
+      try {
+        const expiresAt = zonedISOForLocal(date, "01:00", tzForPlace(f.o));
+        const res = await fetch("/api/watches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            origin: f.o,
+            destination: f.d,
+            date,
+            maxPrice: draft.maxPrice,
+            nonstopOnly: false,
+            departAfter: null,
+            scope: "flight",
+            flightNumbers: f.flightNumbers,
+            fareTypes: [draft.fareClass],
+            anyPrice: false,
+            travelers: draft.travelers,
+            expiresAt,
+          }),
+        });
+        if (!res.ok) throw new Error("save failed");
+        setFlightAlert(null);
+        await loadWatches();
+      } catch {
+        setFlightAlertError("Couldn't save — check your connection and try again.");
+      } finally {
+        setFlightAlertSaving(false);
+      }
+    },
+    [flightAlert, loadWatches],
+  );
+
   const saveNewWatch = useCallback(async () => {
     if (!newDraft) return;
     setSavingWatch(true);
@@ -653,50 +666,38 @@ export default function Home() {
     }
   }, [newDraft, postWatch, loadWatches]);
 
-  const deleteWatchById = useCallback(
-    async (id: string) => {
-      setWatches((w) => w.filter((x) => x.id !== id));
-      try {
-        await fetch(`/api/watches?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-      } catch {
-        void loadWatches();
-      }
-    },
-    [loadWatches],
-  );
 
   /* ---------- effects ---------- */
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadWatches();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Board scan is deferred until watches + restored state are in (UX P1-10),
-  // so first paint is the user's job, not a 50-city board.
+  // so first paint is the user's job, not a 50-city board. In One-way the
+  // board loads ONLY from a Hunt snapshot (FlyGoWild behaviour); the other
+  // modes keep their live-form loading.
   useEffect(() => {
     if (!restored || !watchesLoaded) return;
+    // One-way loads exclusively through executeHunt (Hunt press).
+    if (viewMode === "oneway") return;
+    if (origins.length === 0) return;
     if (!destination) {
-      void loadScan(origin, date);
+      void loadScan(origins, date, false, pax);
     }
-  }, [restored, watchesLoaded, origin, date, destination, loadScan]);
+  }, [restored, watchesLoaded, viewMode, origins, date, destination, loadScan, pax]);
 
   useEffect(() => {
     if (!restored) return;
-    if (destination) {
-      void loadRouteView(origin, destination, date);
+    if (viewMode === "oneway") return; // executeHunt owns One-way loads
+    if (destination && origins.length > 0) {
+      void loadRouteView(origins, destinations, date, false, pax);
       // eslint-disable-next-line react-hooks/set-state-in-effect
       if (calMonth !== date.slice(0, 7)) setCalMonth(date.slice(0, 7));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored, origin, destination, date, loadRouteView]);
-
-  // DayTripper loads when the mode is active and a destination is set.
-  useEffect(() => {
-    if (!restored || viewMode !== "daytripper" || !destination) return;
-    void loadDayTrip(origin, destination, date);
-  }, [restored, viewMode, origin, destination, date, loadDayTrip]);
+  }, [restored, viewMode, origins, destinations, date, loadRouteView, pax]);
 
   // Sports: load the day's schedule when the mode/league/date changes.
   useEffect(() => {
@@ -754,7 +755,7 @@ export default function Home() {
     const list: { f: TaggedFlight; atVenue: number; before: number }[] = [];
     for (const place of places) {
       try {
-        const rd = await fetchRoutePlace(origin, place, tip.date);
+        const rd = await fetchRoutePlace(origins, place, tip.date, false, pax);
         for (const f of rd.flights) {
           if (!flightPasses(f)) continue;
           if (f.arriveISO.slice(0, 10) !== tip.date) continue;
@@ -788,8 +789,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!restored) return;
-    if (destination) void loadCalendar(origin, destination, calMonth);
-  }, [restored, origin, destination, calMonth, loadCalendar]);
+    if (destination && origins.length > 0) void loadCalendar(origins, destinations, calMonth, false, pax);
+  }, [restored, origins, destinations, destination, calMonth, loadCalendar, pax]);
 
   // Instant-first re-poll (board): the server answered from banked data and
   // is revalidating in the background. Poll the same endpoint ONCE after
@@ -801,15 +802,16 @@ export default function Home() {
       scanRepolledFor.current = null;
       return;
     }
-    const key = `${scan.origin}|${scan.date}`;
+    const adt = viewMode === "oneway" ? (hunt?.adt ?? 1) : pax;
+    const key = `${scan.origin}|${scan.date}|a${adt}`;
     if (scanRepolledFor.current === key) return;
     scanRepolledFor.current = key;
     const t = setTimeout(() => {
       scanCache.current.delete(key);
-      void loadScan(scan.origin, scan.date);
+      void loadScan(scan.origin, scan.date, false, adt);
     }, 9000);
     return () => clearTimeout(t);
-  }, [scan, loadScan]);
+  }, [scan, loadScan, viewMode, hunt, pax]);
 
   // Instant-first re-poll (calendar): same one-shot pattern as the board.
   useEffect(() => {
@@ -818,26 +820,37 @@ export default function Home() {
       calRepolledFor.current = null;
       return;
     }
-    const key = `${calendar.origin}|${calendar.destination}|${calendar.month}`;
+    const key = `${calendar.origin}|${calendar.destination}|${calendar.month}|a${pax}`;
     if (calRepolledFor.current === key) return;
     calRepolledFor.current = key;
     const t = setTimeout(() => {
       calCache.current.delete(key);
-      void loadCalendar(calendar.origin, calendar.destination, calendar.month);
+      void loadCalendar(calendar.origin, calendar.destination, calendar.month, false, pax);
     }, 9000);
     return () => clearTimeout(t);
-  }, [calendar, loadCalendar]);
+  }, [calendar, loadCalendar, pax]);
+
 
   const refreshAll = useCallback(
     async (fresh: boolean) => {
       setRefreshing(true);
       try {
         const jobs: Promise<unknown>[] = [loadWatches(fresh)];
-        if (destination) {
-          jobs.push(loadRouteView(origin, destination, date, fresh));
-          jobs.push(loadCalendar(origin, destination, calMonth, fresh));
-        } else {
-          jobs.push(loadScan(origin, date, fresh));
+        if (viewMode === "daytripper" && dtInfo) {
+          jobs.push(
+            runDayTrip(dtInfo.origins, dtInfo.date, dtInfo.shape, dtInfo.adt, flightPasses, fresh),
+          );
+        } else if (viewMode === "oneway" && hunt) {
+          // Refresh re-runs the current Hunt (progressive, with extras).
+          jobs.push(executeHunt(hunt, fresh));
+          if (hunt.destinations) {
+            jobs.push(loadCalendar(hunt.origins, hunt.destinations, calMonth, fresh, hunt.adt));
+          }
+        } else if (destination) {
+          jobs.push(loadRouteView(origins, destinations, date, fresh, pax));
+          jobs.push(loadCalendar(origins, destinations, calMonth, fresh, pax));
+        } else if (origins.length > 0) {
+          jobs.push(loadScan(origins, date, fresh, pax));
         }
         await Promise.all(jobs);
       } finally {
@@ -845,7 +858,8 @@ export default function Home() {
         setPulling(false);
       }
     },
-    [destination, origin, date, calMonth, loadWatches, loadRouteView, loadCalendar, loadScan],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [viewMode, hunt, destination, origins, destinations, date, calMonth, pax, loadWatches, loadRouteView, loadCalendar, loadScan, executeHunt],
   );
 
   // Auto-refresh when the app regains focus (if data is >2 min old).
@@ -941,6 +955,12 @@ export default function Home() {
             (timeToMinutes(a.departISO, a.departTime) ?? Infinity) -
             (timeToMinutes(b.departISO, b.departTime) ?? Infinity),
         );
+      } else if (sortBy === "az") {
+        arr.sort((a, b) =>
+          ((a as unknown as TaggedFlight).d ?? "").localeCompare(
+            (b as unknown as TaggedFlight).d ?? "",
+          ),
+        );
       } else {
         arr.sort((a, b) => durationMinutes(a.duration) - durationMinutes(b.duration));
       }
@@ -949,8 +969,10 @@ export default function Home() {
     [sortBy],
   );
 
-  const boardEntries = useMemo(() => {
-    let list = (scan?.entries ?? []).filter((e) => {
+  /** Board-entry filter (shared by the primary board and window-hunt
+   *  extra date groups). */
+  const entryPasses = useCallback(
+    (e: ScanEntry): boolean => {
       if (nonstopOnly && !(e.nonstopCount > 0 && (e.bestGoWild == null || e.bestGoWildNonstop)))
         return false;
       if (maxPrice != null && (e.bestGoWild == null || e.bestGoWild > maxPrice)) return false;
@@ -966,23 +988,46 @@ export default function Home() {
         if (mins == null || mins < departWindow[0] || mins > departWindow[1]) return false;
       }
       return true;
-    });
-    if (sortBy === "earliest") {
-      list = [...list].sort(
-        (a, b) =>
-          (timeToMinutes("", a.bestGoWildDepartTime ?? "") ?? Infinity) -
-          (timeToMinutes("", b.bestGoWildDepartTime ?? "") ?? Infinity),
-      );
-    } else if (sortBy === "price") {
-      list = [...list].sort((a, b) => {
-        const aGw = a.bestGoWild != null ? 0 : 1;
-        const bGw = b.bestGoWild != null ? 0 : 1;
-        if (aGw !== bGw) return aGw - bGw;
-        return (a.bestGoWild ?? a.bestCash ?? Infinity) - (b.bestGoWild ?? b.bestCash ?? Infinity);
-      });
-    }
-    return list;
-  }, [scan, nonstopOnly, maxPrice, fareClasses, departWindow, sortBy]);
+    },
+    [nonstopOnly, maxPrice, fareClasses, departWindow],
+  );
+
+  const sortBoardEntries = useCallback(
+    <T extends ScanEntry>(list: T[]): T[] => {
+      const arr = [...list];
+      if (sortBy === "earliest") {
+        arr.sort(
+          (a, b) =>
+            (timeToMinutes("", a.bestGoWildDepartTime ?? "") ?? Infinity) -
+            (timeToMinutes("", b.bestGoWildDepartTime ?? "") ?? Infinity),
+        );
+      } else if (sortBy === "shortest") {
+        // Board entries carry no duration; closest proxy: most nonstops,
+        // then cheapest headline.
+        arr.sort(
+          (a, b) =>
+            b.nonstopCount - a.nonstopCount ||
+            (a.bestGoWild ?? a.bestCash ?? Infinity) - (b.bestGoWild ?? b.bestCash ?? Infinity),
+        );
+      } else if (sortBy === "az") {
+        arr.sort((a, b) => a.city.localeCompare(b.city));
+      } else if (sortBy === "price") {
+        arr.sort((a, b) => {
+          const aGw = a.bestGoWild != null ? 0 : 1;
+          const bGw = b.bestGoWild != null ? 0 : 1;
+          if (aGw !== bGw) return aGw - bGw;
+          return (a.bestGoWild ?? a.bestCash ?? Infinity) - (b.bestGoWild ?? b.bestCash ?? Infinity);
+        });
+      }
+      return arr;
+    },
+    [sortBy],
+  );
+
+  const boardEntries = useMemo(
+    () => sortBoardEntries((scan?.entries ?? []).filter(entryPasses)),
+    [scan, entryPasses, sortBoardEntries],
+  );
 
   /** Route Finder = the everywhere board, GoWild routes only. */
   const visibleBoardEntries = useMemo(
@@ -998,69 +1043,30 @@ export default function Home() {
     [routeData, flightPasses, sortFlights],
   );
 
-  /** DayTripper pairings: a same-day return must leave at least 45
-   *  minutes after the outbound lands. Ranked by combined GoWild. */
-  const dayCombos = useMemo(() => {
-    if (!dayTrip) return [];
-    const outs = dayTrip.out.flights.filter(flightPasses);
-    const backs = dayTrip.back.flights.filter(flightPasses);
-    const combos: { out: TaggedFlight; back: TaggedFlight; ground: number; gwTotal: number | null; total: number }[] = [];
-    for (const o of outs) {
-      if (o.nextDayArrival) continue;
-      const arr = timeToMinutes(o.arriveISO, o.arriveTime);
-      if (arr == null) continue;
-      for (const b of backs) {
-        const dep = timeToMinutes(b.departISO, b.departTime);
-        if (dep == null || dep < arr + 45) continue;
-        const gwTotal = o.goWild != null && b.goWild != null ? o.goWild + b.goWild : null;
-        const total =
-          (o.goWild ?? o.discountDen ?? o.cash ?? Infinity) +
-          (b.goWild ?? b.discountDen ?? b.cash ?? Infinity);
-        combos.push({ out: o, back: b, ground: dep - arr, gwTotal, total });
-      }
-    }
-    combos.sort(
-      (a, b) =>
-        (a.gwTotal == null ? 1 : 0) - (b.gwTotal == null ? 1 : 0) ||
-        (a.gwTotal ?? a.total) - (b.gwTotal ?? b.total),
-    );
-    return combos.slice(0, 8);
-  }, [dayTrip, flightPasses]);
+  /** Map pins for a ROUTE search (builder in helpers.ts). */
+  const routeMapEntries = useMemo(() => routeMapEntriesFrom(routeFlights), [routeFlights]);
 
-  /** Multi-City: fetch each leg serially (shared cache/pacer) and keep
-   *  the per-leg results for best-pick rendering. */
-  const buildItinerary = useCallback(async () => {
-    setMcLoading(true);
-    const results: (RouteData | null)[] = [];
-    for (const leg of mcLegs) {
-      if (!leg.origin || !leg.destination) {
-        results.push(null);
-        continue;
-      }
-      try {
-        results.push(await fetchRoutePlace(leg.origin, leg.destination, leg.date));
-      } catch {
-        results.push(null);
-      }
-    }
-    setMcResults(results);
-    setMcLoading(false);
-  }, [mcLegs, fetchRoutePlace]);
+  /** Origin airport for the route map's origin pin: the hunt's single
+   *  origin airport when there is exactly one, else the first flight's. */
+  const routeMapOrigin =
+    routeMapEntries.length > 0
+      ? hunt && hunt.origins.length === 1 && AIRPORTS[hunt.origins[0]] && !isMetro(hunt.origins[0])
+        ? hunt.origins[0]
+        : routeMapEntries[0].origin
+      : (hunt ? (resolvePlaces(hunt.origins)[0] ?? origin) : origin);
 
-  /** Best flight of a leg under the active filters: GoWild first. */
-  const pickBestLeg = useCallback(
-    (rd: RouteData | null): TaggedFlight | null => {
-      if (!rd) return null;
-      const fs = rd.flights.filter(flightPasses);
-      if (fs.length === 0) return null;
-      return [...fs].sort(
-        (a, b) =>
-          (a.goWild ?? Infinity) - (b.goWild ?? Infinity) ||
-          (a.discountDen ?? a.cash ?? Infinity) - (b.discountDen ?? b.cash ?? Infinity),
-      )[0];
-    },
-    [flightPasses],
-  );
+  /** The DayTripper Hunt button: snapshot the form and discover which
+   *  destinations fit the day shape (engine in useDayTrip.ts). */
+  const runDayTripHunt = (fresh = false) => {
+    if (origins.length === 0) return;
+    bumpHuntCounter();
+    void runDayTrip(origins, date, dtShape, pax, flightPasses, fresh);
+  };
+
+  /* Multi-City leg engine (extracted to useMultiCity.ts). */
+  const { buildItinerary, pickBestLeg } = useMultiCityLegs({
+    fetchRoutePlace, mcLegs, pax, flightPasses, setMcLoading, setMcResults,
+  });
 
   /** Active-filter count for the Filters button (the owner's Max
    *  GoWild price stays visible in the button label when set). */
@@ -1070,6 +1076,27 @@ export default function Home() {
     (fareClasses.length < ALL_FARE_CLASSES.length ? 1 : 0) +
     (departWindow[0] > 0 || departWindow[1] < 1439 ? 1 : 0) +
     (arriveWindow[0] > 0 || arriveWindow[1] < 1439 ? 1 : 0);
+  /** Live one-line summary for the form card's Filters row. */
+  const filterSummary =
+    activeFilterCount === 0
+      ? "All results"
+      : [
+          nonstopOnly ? "Nonstop only" : null,
+          maxPrice != null ? `GoWild ≤ $${maxPrice}` : null,
+          fareClasses.length < ALL_FARE_CLASSES.length
+            ? fareClasses
+                .map((c) => (c === "gowild" ? "GoWild" : c === "den" ? "Den" : "Standard"))
+                .join(" + ")
+            : null,
+          departWindow[0] > 0 || departWindow[1] < 1439
+            ? `Dep ${fmtMinutes(departWindow[0])}–${fmtMinutes(departWindow[1])}`
+            : null,
+          arriveWindow[0] > 0 || arriveWindow[1] < 1439
+            ? `Arr ${fmtMinutes(arriveWindow[0])}–${fmtMinutes(arriveWindow[1])}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   const clearFilters = () => {
     setNonstopOnly(false);
     setMaxPrice(null);
@@ -1086,8 +1113,10 @@ export default function Home() {
       return [...prev, fc];
     });
 
-  const activeSource: DataSource | undefined = destination ? routeData?.source : scan?.source;
-  const updatedAt = destination ? routeData?.fetchedAt : scan?.fetchedAt;
+  /** In One-way the header/status follow the Hunt snapshot, not the form. */
+  const activeDest = viewMode === "oneway" ? (hunt?.destinations ? placeKey(hunt.destinations) : null) : destination;
+  const activeSource: DataSource | undefined = activeDest ? routeData?.source : scan?.source;
+  const updatedAt = activeDest ? routeData?.fetchedAt : scan?.fetchedAt;
   // Instant-first: banked data is on screen; the server said it is still
   // revalidating behind the scenes. Subtle affordance, never a blocker.
   const bgRefreshing = Boolean(scan?.refreshing || calendar?.refreshing);
@@ -1119,16 +1148,63 @@ export default function Home() {
   };
 
   const openWatchRoute = (w: Watch) => {
-    setOrigin(w.originMetro ?? w.origin);
-    setDestination(w.destinationMetro ?? w.destination);
+    const o = w.originMetro ?? w.origin;
+    const dst = w.destinationMetro ?? w.destination;
+    setOrigins([o]);
+    setDestinations([dst]);
     setDate(w.date);
     setExpanded(null);
+    // Land on the route in One-way too: run a Hunt for it.
+    setViewMode("oneway");
+    startHunt({ origins: [o], destinations: [dst], date: w.date, window: 0, adt: pax });
   };
 
+  /** History tap (M8): restore the hunt's form inputs and re-run it.
+   *  An explicit restore — fresh loads still start empty (M4). */
+  const replayHistory = (e: HuntHistoryEntry) => {
+    setAppView("search");
+    setOrigins(e.origins);
+    setDate(e.date);
+    setPax(e.adt);
+    if (e.mode === "daytripper") {
+      if (e.shape) setDtShape(e.shape);
+      setViewMode("daytripper");
+      bumpHuntCounter();
+      void runDayTrip(e.origins, e.date, e.shape ?? dtShape, e.adt, flightPasses);
+      return;
+    }
+    setDestinations(e.destinations ?? [EVERYWHERE]);
+    setScanWindow(e.window as ScanWindow);
+    setViewMode("oneway");
+    startHunt({ origins: e.origins, destinations: e.destinations, date: e.date, window: e.window as ScanWindow, adt: e.adt });
+  };
+
+  /** Profile home airport: persist + prefill From right away. */
+  const changeHomeAirport = (code: string | null) => {
+    updateSettings({ homeAirport: code });
+    if (code) setOrigins([code]);
+  };
+
+  /** Swap exchanges the two selection lists wholesale. */
   const swap = () => {
-    if (!destination) return;
-    setOrigin(destination);
-    setDestination(origin);
+    setOrigins(destinations);
+    setDestinations(origins);
+  };
+
+  /** Add a place to a side's list: a pick on an empty side sets it;
+   *  otherwise it appends (deduped). Everywhere is exclusive — picking
+   *  it replaces the list, and picking anything else removes it. */
+  const addPlace = (side: "origin" | "dest", code: string) => {
+    const apply = (list: string[]) =>
+      code === EVERYWHERE ? [EVERYWHERE] : [...list.filter((c) => c !== EVERYWHERE && c !== code), code];
+    if (side === "origin") setOrigins(apply);
+    else setDestinations(apply);
+    setPicker(null);
+  };
+
+  const removePlace = (side: "origin" | "dest", code: string) => {
+    if (side === "origin") setOrigins((l) => l.filter((c) => c !== code));
+    else setDestinations((l) => l.filter((c) => c !== code));
   };
 
   const pickDate = (d: string) => {
@@ -1138,13 +1214,9 @@ export default function Home() {
 
   const handlePick = (code: string | null) => {
     if (picker === "origin") {
-      if (code && code !== destination) setOrigin(code);
-      else if (code) {
-        setOrigin(code);
-        setDestination(null);
-      }
+      if (code) setOrigins([code]);
     } else if (picker === "dest") {
-      setDestination(code);
+      setDestinations(code ? [code] : []);
     } else if (picker === "nw-origin") {
       if (code) setNewDraft((d) => (d ? { ...d, origin: code } : d));
     } else if (picker === "nw-dest") {
@@ -1173,38 +1245,89 @@ export default function Home() {
     setExpanded(null);
   };
 
+
+  /** Board context: One-way reads the Hunt snapshot; other modes the form. */
+  const boardOrigin = viewMode === "oneway" ? (hunt ? placeKey(hunt.origins) : origin) : placeKey(origins);
+  /** First resolved origin airport (map origin pin / single-place uses). */
+  const boardOriginAirport =
+    viewMode === "oneway" && hunt ? (resolvePlaces(hunt.origins)[0] ?? origin) : origin;
+  const boardDate = viewMode === "oneway" ? (hunt?.date ?? date) : date;
+  const boardAdt = viewMode === "oneway" ? (hunt?.adt ?? 1) : pax;
+
+  /* Weather chips (M7): one batched /api/weather request per
+   * (date + visible code-set), fired AFTER fares render. The Profile
+   * "Show weather" setting (M8) gates this fetch + the DestCard chip. */
+  const weatherGroups = useMemo(() => {
+    const groups: { date: string; codes: string[] }[] = [];
+    if (visibleBoardEntries.length > 0) {
+      groups.push({ date: boardDate, codes: visibleBoardEntries.map((e) => e.destination) });
+    }
+    for (const g of huntExtra) {
+      const codes = (g.scan?.entries ?? []).map((e) => e.destination);
+      if (codes.length > 0) groups.push({ date: g.date, codes });
+    }
+    // Route mode: the map pin sheet (M9) chips the route's destination
+    // airports too — same batched request, no new fetch.
+    if (hunt?.destinations && routeFlights.length > 0)
+      groups.push({ date: hunt.date, codes: [...new Set(routeFlights.map((f) => f.d))] });
+    return groups;
+  }, [visibleBoardEntries, boardDate, huntExtra, hunt, routeFlights]);
+  const weather = useWeather(weatherGroups, settings.showWeather);
+
+  /* Weather record for the map pin sheet (M9), from the board's useWeather. */
+  const weatherRecord = (d: string, codes: string[]) => {
+    const m: Record<string, { hi: number | null; lo: number | null } | null> = {};
+    for (const c of codes) m[c] = weather[`${d}|${c}`] ?? null;
+    return m;
+  };
+
+  const loadExtraRoute = async (o: string, dst: string, d: string) => {
+    const key = `${o}|${dst}|${d}`;
+    if (extraRoutes[key]) return;
+    try {
+      const data = await fetchRoutePlace(o, dst, d, false, hunt?.adt ?? 1);
+      setExtraRoutes((prev) => ({ ...prev, [key]: data }));
+    } catch {
+      /* the card stays in its loading note state */
+    }
+  };
+
+  /** Hunt readiness (One-way button): both sides selected, except
+   *  Multi-City which runs its own builder. DayTripper has its own
+   *  Hunt button, enabled on From alone. */
+  const huntDisabled =
+    viewMode === "multicity" ? false : origins.length === 0 || destinations.length === 0;
+
+  /** The List/Map toggle renders only once the current hunt has
+   *  results (board entries or route flights). */
+  const hasHuntResults = Boolean(
+    hunt && (hunt.destinations ? routeFlights.length > 0 : visibleBoardEntries.length > 0),
+  );
+
+  const sortPills = <SortPills sortBy={sortBy} onSort={setSortBy} />;
+
+  const placeField = (side: "origin" | "dest") => (
+    <PlaceField
+      side={side}
+      excludeCodes={side === "origin" ? destinations : origins}
+      codes={side === "origin" ? origins : destinations}
+      open={picker === side}
+      onToggle={() => setPicker(picker === side ? null : side)}
+      onPick={(c) => addPlace(side, c)}
+      onEverywhere={() => addPlace(side, EVERYWHERE)}
+      onRemove={(c) => removePlace(side, c)}
+    />
+  );
+
   /* ---------- render ---------- */
 
   return (
     <main>
       <div className={`ptr${pulling || refreshing ? " visible" : ""}`} aria-hidden="true" />
 
-      <header className="app-header">
-        <div className="brand-text">
-          <span className="brand-wordmark">
-            <span className="brand-line-1">GoWild</span>
-            <span className="brand-slash">/</span>
-            <span className="brand-line-2">Board</span>
-          </span>
-        </div>
-        <div className="live-dot-wrap" aria-label={activeSource ? sourceShort(activeSource) : "Loading"}>
-          <span
-            className={`live-dot${
-              activeSource === "live" ? " live" : activeSource && activeSource !== "error" ? " warn" : ""
-            }`}
-          />
-          <span className="live-dot-label">{sourceShort(activeSource)}</span>
-        </div>
-        <button
-          type="button"
-          className={`header-icon-button${refreshing ? " spinning" : ""}`}
-          onClick={() => void refreshAll(true)}
-          disabled={refreshing}
-          aria-label="Refresh"
-        >
-          <RefreshIcon />
-        </button>
-      </header>
+      <AppHeader activeSource={activeSource} refreshing={refreshing} onRefresh={() => void refreshAll(true)} onMenu={() => setNavOpen(true)} />
+
+      <NavPanel open={navOpen} view={appView} onClose={() => setNavOpen(false)} onNavigate={(v) => { setAppView(v); setNavOpen(false); }} />
 
       {!online && (
         <div className="alerts-banner warn">
@@ -1214,6 +1337,8 @@ export default function Home() {
         </div>
       )}
 
+      {appView === "search" && (
+        <>
       <AlertsBanner push={push} />
 
       {updatedAt && (activeSource !== "error" || bgRefreshing) && (
@@ -1225,119 +1350,193 @@ export default function Home() {
       )}
 
       {/* ---------- Search: THE HUNT ---------- */}
-      <section className="panel">
+      <section className="panel hunt-card">
         <div className="hunt-head">
-          <div className="hunt-eyebrow">Frontier GoWild</div>
-          <h2 className="hunt-title">The Hunt</h2>
+          <div className="hunt-eyebrow">FRONTIER FARE HUNT</div>
+          <h2 className="hunt-title">THE HUNT</h2>
         </div>
-        {viewMode !== "multicity" && (
-        <div className="route-fields">
-          <button type="button" className="airport-btn" onClick={() => setPicker("origin")}>
-            <span className="ab-label">From</span>
-            <span className="ab-code">{origin}</span>
-            <span className="ab-city">{placeCityLine(origin)}</span>
-          </button>
-          <button type="button" className="airport-btn" onClick={() => setPicker("dest")}>
-            <span className="ab-label">To</span>
-            <span className="ab-code">{destination ?? "Any"}</span>
-            <span className="ab-city">
-              {destination ? placeCityLine(destination) : "Anywhere — every destination"}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="swap-btn"
-            onClick={swap}
-            disabled={!destination}
-            aria-label="Swap origin and destination"
-          >
-            <SwapIcon />
-          </button>
-        </div>
-
-        )}
 
         {/* Mode tabs (the reference's Hunt modes): a horizontally
             scrollable pill row — solid orange active pill, plain text
             otherwise. Every tab is a working mode. */}
-        <div className="mode-tabs" role="tablist" aria-label="Search mode">
-          {VIEW_MODES.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              role="tab"
-              aria-selected={viewMode === m.key}
-              className={viewMode === m.key ? "active" : ""}
-              onClick={() => setViewMode(m.key)}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <ModeTabs viewMode={viewMode} onChange={setViewMode} />
 
-        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper" || viewMode === "sports") && (
-        <div style={{ marginTop: 16 }}>
-          <div className="date-row">
-            {days.map((d) => (
-              <button
-                key={d.value}
-                type="button"
-                className={`date-pill${d.value === date ? " active" : ""}${isPeakDay(d.value) ? " peak" : ""}`}
-                onClick={() => pickDate(d.value)}
-                aria-label={d.label}
-                aria-pressed={d.value === date}
-              >
-                <span className="dow">{d.dow}</span>
-                <span className="dom">{d.dom}</span>
-                <span className="mon">{d.mon}</span>
-              </button>
-            ))}
+        {viewMode !== "multicity" && (
+          <div className={`hunt-fields${viewMode === "daytripper" ? " no-swap" : ""}`}>
+            {placeField("origin")}
+            {viewMode !== "daytripper" && (
+              <>
+                <button
+                  type="button"
+                  className="swap-square"
+                  onClick={swap}
+                  aria-label="Swap origin and destination"
+                >
+                  <SwapIcon />
+                </button>
+                {placeField("dest")}
+              </>
+            )}
           </div>
-        </div>
         )}
 
-        <div className="controls-row">
-          <button type="button" className="filters-btn" onClick={() => setFiltersOpen(true)}>
-            Filters
-            {maxPrice != null && <span className="filters-btn-cap">≤ ${maxPrice} GoWild</span>}
-            {activeFilterCount > 0 && <span className="filters-btn-count">{activeFilterCount}</span>}
-          </button>
-          <div className="sort-pills" role="tablist" aria-label="Sort results">
-            {(
-              [
-                ["price", "Price"],
-                ["earliest", "Earliest"],
-                ["shortest", "Shortest"],
-              ] as const
-            ).map(([key, label]) => (
+        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper" || viewMode === "sports") && (
+          <>
+            <div className="depart-row">
               <button
-                key={key}
                 type="button"
-                className={sortBy === key ? "active" : ""}
-                onClick={() => setSortBy(key)}
+                className={`depart-field${dateOpen ? " open" : ""}`}
+                onClick={() => setDateOpen((o) => !o)}
+                aria-expanded={dateOpen}
               >
-                {label}
+                <span className="hf-label">Depart</span>
+                <span className="depart-value">
+                  <CalIcon />
+                  {prettyDate(date)}
+                </span>
               </button>
-            ))}
+              <PaxField pax={pax} onChange={setPax} />
+            </div>
+            {dateOpen && (
+              <DatePicker
+                value={date}
+                todayStr={todayStr}
+                scanWindow={scanWindow}
+                onScanWindow={setScanWindow}
+                onPick={(d) => {
+                  pickDate(d);
+                }}
+              />
+            )}
+            {viewMode === "daytripper" && <DayTripFields shape={dtShape} onChange={setDtShape} />}
+          </>
+        )}
+
+        {viewMode === "oneway" &&
+          (hunting ? (
+            <button type="button" className="hunt-btn stop" onClick={stopHunt}>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="2" />
+              </svg>
+              Stop
+            </button>
+          ) : (
+            <button type="button" className="hunt-btn" onClick={() => runHunt()} disabled={huntDisabled}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.8-3.8" />
+              </svg>
+              Hunt
+            </button>
+          ))}
+
+        {viewMode === "daytripper" &&
+          (dtRunning ? (
+            <button type="button" className="hunt-btn stop" onClick={stopDayTrip}>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="2" />
+              </svg>
+              Stop
+            </button>
+          ) : (
+            <button type="button" className="hunt-btn" onClick={() => runDayTripHunt()} disabled={origins.length === 0}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.8-3.8" />
+              </svg>
+              Hunt
+            </button>
+          ))}
+
+        {(viewMode === "oneway" || viewMode === "routefinder" || viewMode === "daytripper" || viewMode === "sports") && (
+          <button type="button" className="filters-summary-row" onClick={() => setFiltersOpen(true)}>
+            <span className="fsr-left">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+                <circle cx="16" cy="7" r="2.2" />
+                <circle cx="10" cy="17" r="2.2" />
+              </svg>
+              Filters
+              {activeFilterCount > 0 && <span className="filters-btn-count">{activeFilterCount}</span>}
+            </span>
+            <span className="fsr-right">{filterSummary}</span>
+          </button>
+        )}
+
+        {viewMode === "oneway" && hasHuntResults && (
+          <div className="view-toggle" role="tablist" aria-label="Results view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resultView === "list"}
+              className={resultView === "list" ? "active-list" : ""}
+              onClick={() => setResultView("list")}
+            >
+              List
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resultView === "map"}
+              className={resultView === "map" ? "active-map" : ""}
+              onClick={() => setResultView("map")}
+            >
+              Map
+            </button>
           </div>
-        </div>
+        )}
+
+        {viewMode !== "oneway" && (
+          <div className="controls-row">
+            <div className="sort-pills" role="tablist" aria-label="Sort results">
+              {(
+                [
+                  ["price", "Cheapest"],
+                  ["earliest", "Earliest"],
+                  ["shortest", "Shortest"],
+                  ["az", "A–Z"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={sortBy === key ? "active" : ""}
+                  onClick={() => setSortBy(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
+
+      {/* ---------- Scanning state (FlyGoWild UX) ---------- */}
+      {viewMode === "oneway" && hunting && hunt && (
+        <ScanningBlock
+          done={scanProgress?.done ?? 0}
+          total={scanProgress?.total ?? 0}
+          subline={`${placesLabel(hunt.origins)} to ${hunt.destinations ? placesLabel(hunt.destinations) : "everywhere"}`}
+        />
+      )}
 
       {/* ---------- Calendar mode ---------- */}
       {destination && viewMode === "calendar" && (
         <CalendarPanel
-          origin={origin}
-          destination={destination}
+          origin={placesLabel(origins)}
+          destination={placesLabel(destinations)}
           month={calMonth}
           onMonthChange={setCalMonth}
           calendar={calendar}
           loading={calLoading}
           error={calError}
-          onRetry={() => void loadCalendar(origin, destination, calMonth, true)}
+          onRetry={() => void loadCalendar(origins, destinations, calMonth, true, pax)}
           selectedDate={date}
           onPickDay={(d) => {
             pickDate(d);
+            // Run a Hunt so One-way lands on this route/day's flights.
             setViewMode("oneway");
+            startHunt({ origins, destinations: huntDestinations(destinations), date: d, window: 0, adt: pax });
           }}
           todayStr={todayStr}
         />
@@ -1360,14 +1559,24 @@ export default function Home() {
         </div>
       )}
 
+      {/* ---------- One-way empty state (before the first Hunt) ---------- */}
+      {viewMode === "oneway" && !hunt && (
+        <div className="feed-empty">
+          <span className="feed-empty-title">FEED IT A ROUTE.</span>
+          <span className="feed-empty-sub">
+            Pick a departure, a destination (or Everywhere), a day — then Hunt.
+          </span>
+        </div>
+      )}
+
       {/* ---------- Results: board mode (One-way Anywhere + Route Finder) ---------- */}
-      {((viewMode === "oneway" && !destination) || viewMode === "routefinder") && (
+      {((viewMode === "oneway" && hunt && !hunt.destinations) || viewMode === "routefinder") && (
         <>
           {viewMode === "routefinder" && (
             <div className="results-head" style={{ marginTop: 18 }}>
               <div className="rh-main">
                 <p>
-                  <strong>Route Finder</strong> · every route with GoWild from {origin}
+                  <strong>Route Finder</strong> · every route with GoWild from {placesLabel(origins)}
                 </p>
                 <span className="rh-sub">
                   {visibleBoardEntries.length} route{visibleBoardEntries.length === 1 ? "" : "s"} ·{" "}
@@ -1375,6 +1584,25 @@ export default function Home() {
                 </span>
               </div>
             </div>
+          )}
+          {viewMode === "oneway" && hunt && (
+            <>
+              <div className="results-head">
+                <div className="rh-main">
+                  <p className="rh-title">
+                    <span className="rh-count">{visibleBoardEntries.length}</span> destinations found
+                  </p>
+                  <span className="rh-sub rh-mono">
+                    {placesLabel(hunt.origins)} to everywhere · {longDate(hunt.date)}
+                    {scan ? ` · ${sourceShort(scan.source)}` : ""}
+                  </span>
+                </div>
+              </div>
+              {sortPills}
+            </>
+          )}
+          {!(viewMode === "oneway" && resultView === "map") && (
+            <BoardToggle value={boardView} onChange={setBoardView} />
           )}
           {scan?.note && scan.source !== "error" && <div className="note">{scan.note}</div>}
           {scan?.refreshing && visibleBoardEntries.length === 0 && scan?.note && (
@@ -1388,7 +1616,7 @@ export default function Home() {
                 <button
                   type="button"
                   className="alert-btn retry-btn"
-                  onClick={() => void loadScan(origin, date, true)}
+                  onClick={() => void loadScan(boardOrigin, boardDate, true, boardAdt)}
                 >
                   Retry
                 </button>
@@ -1398,57 +1626,148 @@ export default function Home() {
           {((scanLoading && !scan) || (scan?.refreshing && visibleBoardEntries.length === 0)) && (
             <div className="flight-card-list" style={{ marginTop: 24 }}>
               {[0, 1].map((i) => (
-                <div className="flight-card flight-card-skeleton" key={i} aria-hidden="true">
-                  <div className="sk-row">
-                    <div className="sk" style={{ width: "38%", height: 14 }} />
-                    <div className="sk" style={{ width: "26%", height: 30 }} />
-                  </div>
-                  <div className="flight-route">
-                    <div className="sk" style={{ width: 64, height: 26 }} />
-                    <div className="sk sk-line" style={{ flex: 1 }} />
-                    <div className="sk" style={{ width: 64, height: 26 }} />
-                  </div>
-                </div>
+                <FlightCardSkeleton key={i} />
               ))}
             </div>
           )}
-          {visibleBoardEntries.length > 0 && (
-            <div className="flight-card-list" style={{ marginTop: 24 }}>
-              {visibleBoardEntries.map((e) => {
-                const eKey = `${e.origin}|${e.destination}`;
-                return (
-                  <DestCard
-                    key={eKey}
-                    entry={e}
-                    origin={e.origin}
-                    date={date}
-                    open={expanded === eKey}
-                    onToggle={() => {
-                      if (expanded === eKey) {
-                        setExpanded(null);
-                      } else {
-                        setExpanded(eKey);
-                        void loadRouteView(e.origin, e.destination, date);
-                      }
-                    }}
-                    flights={
-                      expanded === eKey
-                        ? sortFlights(
-                            (routeData?.flights ?? []).filter(
-                              (f) => f.o === e.origin && f.d === e.destination && flightPasses(f),
-                            ),
-                          )
-                        : []
-                    }
-                    routeLoading={routeLoading && expanded === eKey}
-                    routeNote={expanded === eKey ? routeData?.note : undefined}
-                    routeSource={expanded === eKey ? routeData?.source : undefined}
-                    onAlert={(dst, d, gw) => openAlert(e.origin, dst, d, gw)}
-                  />
-                );
-              })}
-            </div>
+          {viewMode === "oneway" && resultView === "map" && visibleBoardEntries.length > 0 && (
+            <MapBoard
+              origin={boardOriginAirport}
+              entries={visibleBoardEntries}
+              date={boardDate}
+              adt={boardAdt}
+              weather={settings.showWeather ? weatherRecord(boardDate, visibleBoardEntries.map((e) => e.destination)) : undefined}
+              flights={routeData?.flights ?? []}
+              faresLoading={routeLoading}
+              onPinTap={(e) => void loadRouteView(e.origin, e.destination, boardDate, false, boardAdt)}
+              onViewFlights={(e) => {
+                setResultView("list");
+                setExpanded(`${e.origin}|${e.destination}|${boardDate}`);
+                void loadRouteView(e.origin, e.destination, boardDate, false, boardAdt);
+              }}
+              onFlightAlert={(f, fc, fp) => openFlightAlert(f, boardDate, fc, fp)}
+            />
           )}
+          {visibleBoardEntries.length > 0 &&
+            !(viewMode === "oneway" && resultView === "map") &&
+            (boardView === "flights" ? (
+              <BoardFlightsList
+                entries={visibleBoardEntries}
+                date={boardDate}
+                adt={boardAdt}
+                fetchRoutePlace={fetchRoutePlace}
+                flightPasses={flightPasses}
+                sortFlights={sortFlights}
+                onFlightAlert={(f, fc, fp) => openFlightAlert(f, boardDate, fc, fp)}
+              />
+            ) : (
+              <div className="flight-card-list" style={{ marginTop: 24 }}>
+                {visibleBoardEntries.map((e) => {
+                  const eKey = `${e.origin}|${e.destination}|${boardDate}`;
+                  return (
+                    <DestCard
+                      key={eKey}
+                      entry={e}
+                      origin={e.origin}
+                      date={boardDate}
+                      adt={boardAdt}
+                      open={expanded === eKey}
+                      onToggle={() => {
+                        if (expanded === eKey) {
+                          setExpanded(null);
+                        } else {
+                          setExpanded(eKey);
+                          void loadRouteView(e.origin, e.destination, boardDate, false, boardAdt);
+                        }
+                      }}
+                      flights={
+                        expanded === eKey
+                          ? sortFlights(
+                              (routeData?.flights ?? []).filter(
+                                (f) => f.o === e.origin && f.d === e.destination && flightPasses(f),
+                              ),
+                            )
+                          : []
+                      }
+                      routeLoading={routeLoading && expanded === eKey}
+                      routeNote={expanded === eKey ? routeData?.note : undefined}
+                      routeSource={expanded === eKey ? routeData?.source : undefined}
+                      onAlert={(dst, d, gw) => openAlert(e.origin, dst, d, gw)}
+                      onFlightAlert={(f, fc, fp) => openFlightAlert(f, boardDate, fc, fp)}
+                      weather={weather[`${boardDate}|${e.destination}`] ?? null}
+                      showWeather={settings.showWeather}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          {/* Window-hunt extra dates: the same board, neighbouring days. */}
+          {viewMode === "oneway" &&
+            huntExtra.map((g) => {
+              const entries = sortBoardEntries((g.scan?.entries ?? []).filter(entryPasses));
+              return (
+                <div key={g.date} className="hunt-group">
+                  <div className="hunt-group-head">
+                    <span className="rh-count">{entries.length}</span> destinations · {longDate(g.date)}
+                  </div>
+                  {g.scan == null ? (
+                    <div className="note">Loading {prettyDate(g.date)}…</div>
+                  ) : entries.length === 0 ? (
+                    <div className="note">No destinations fit the filters on {prettyDate(g.date)}.</div>
+                  ) : boardView === "flights" ? (
+                    <BoardFlightsList
+                      entries={entries}
+                      date={g.date}
+                      adt={hunt?.adt ?? 1}
+                      fetchRoutePlace={fetchRoutePlace}
+                      flightPasses={flightPasses}
+                      sortFlights={sortFlights}
+                      onFlightAlert={(f, fc, fp) => openFlightAlert(f, g.date, fc, fp)}
+                    />
+                  ) : (
+                    <div className="flight-card-list">
+                      {entries.map((e) => {
+                        const eKey = `${e.origin}|${e.destination}|${g.date}`;
+                        return (
+                          <DestCard
+                            key={eKey}
+                            entry={e}
+                            origin={e.origin}
+                            date={g.date}
+                            adt={hunt?.adt ?? 1}
+                            open={expanded === eKey}
+                            onToggle={() => {
+                              if (expanded === eKey) {
+                                setExpanded(null);
+                              } else {
+                                setExpanded(eKey);
+                                void loadExtraRoute(e.origin, e.destination, g.date);
+                              }
+                            }}
+                            flights={
+                              expanded === eKey
+                                ? sortFlights(
+                                    (extraRoutes[eKey]?.flights ?? []).filter(
+                                      (f) => f.o === e.origin && f.d === e.destination && flightPasses(f),
+                                    ),
+                                  )
+                                : []
+                            }
+                            routeLoading={expanded === eKey && !extraRoutes[eKey]}
+                            routeNote={undefined}
+                            routeSource={extraRoutes[eKey]?.source}
+                            onAlert={(dst, d, gw) => openAlert(e.origin, dst, d, gw)}
+                            onFlightAlert={(f, fc, fp) => openFlightAlert(f, g.date, fc, fp)}
+                            weather={weather[`${g.date}|${e.destination}`] ?? null}
+                            showWeather={settings.showWeather}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           {scan && visibleBoardEntries.length === 0 && scan.source !== "error" && !scan.refreshing && (
             <div className="filtered-empty">
               <span className="big">Nothing in the trap</span>
@@ -1460,30 +1779,34 @@ export default function Home() {
         </>
       )}
 
-      {/* ---------- Results: route mode ---------- */}
-      {destination && viewMode === "oneway" && (
+      {/* ---------- Results: route mode (One-way, Hunt-driven) ---------- */}
+      {hunt?.destinations && viewMode === "oneway" && (
         <>
           <div className="results-head">
             <div className="rh-main">
-              <p>
-                <strong>
-                  {origin} → {destination}
-                </strong>{" "}
-                · {prettyDate(date)}
+              <p className="rh-title">
+                <span className="rh-count">{routeFlights.length}</span> flights found
               </p>
-              <span className="rh-sub">
-                {routeFlights.length} flight{routeFlights.length === 1 ? "" : "s"} ·{" "}
-                {routeData ? sourceShort(routeData.source) : "Loading"}
+              <span className="rh-sub rh-mono">
+                {placesLabel(hunt.origins)} to {placesLabel(hunt.destinations)} · {longDate(hunt.date)}
+                {routeData ? ` · ${sourceShort(routeData.source)}` : ""}
               </span>
             </div>
             <button
               type="button"
               className="alert-btn"
-              onClick={() => openAlert(origin, destination, date)}
+              onClick={() =>
+                openAlert(
+                  resolvePlaces(hunt.origins)[0] ?? "",
+                  resolvePlaces(hunt.destinations!)[0] ?? "",
+                  hunt.date,
+                )
+              }
             >
               <BellIcon size={15} /> Trap it
             </button>
           </div>
+          {sortPills}
           {routeData?.note && routeData.source !== "error" && <div className="note">{routeData.note}</div>}
           {(routeError || routeData?.source === "error") && !routeLoading && (
             <div className="err">
@@ -1492,26 +1815,14 @@ export default function Home() {
                 <button
                   type="button"
                   className="alert-btn retry-btn"
-                  onClick={() => void loadRouteView(origin, destination, date, true)}
+                  onClick={() => void loadRouteView(hunt.origins, hunt.destinations!, hunt.date, true, hunt.adt)}
                 >
                   Retry
                 </button>
               </div>
             </div>
           )}
-          {routeLoading && !routeData && (
-            <div className="flight-card flight-card-skeleton" aria-hidden="true">
-              <div className="sk-row">
-                <div className="sk" style={{ width: "38%", height: 14 }} />
-                <div className="sk" style={{ width: "26%", height: 30 }} />
-              </div>
-              <div className="flight-route">
-                <div className="sk" style={{ width: 64, height: 26 }} />
-                <div className="sk sk-line" style={{ flex: 1 }} />
-                <div className="sk" style={{ width: 64, height: 26 }} />
-              </div>
-            </div>
-          )}
+          {routeLoading && !routeData && <FlightCardSkeleton />}
           {routeData && routeData.source !== "error" && routeFlights.length === 0 && !routeLoading && (
             <div className="filtered-empty">
               <span className="big">Trap&apos;s empty — for now</span>
@@ -1520,90 +1831,85 @@ export default function Home() {
               moment a seat shows up.
             </div>
           )}
-          {routeFlights.length > 0 && (
-            <div className="flight-card-list">
-              {routeFlights.map((f, i) => (
-                <FlightCard
-                  key={i}
-                  flight={f}
-                  date={date}
-                  tag={
-                    f.goWild != null &&
-                    f.goWild ===
-                      Math.min(
-                        ...routeFlights.map((x) => x.goWild ?? Infinity),
-                      )
-                      ? "Cheapest GoWild"
-                      : undefined
-                  }
-                  onAlert={() => openAlert(f.o, f.d, date, f.goWild)}
-                />
-              ))}
-            </div>
+          {routeFlights.length > 0 && resultView === "map" ? (
+            <MapBoard
+              origin={routeMapOrigin}
+              entries={routeMapEntries}
+              date={hunt.date}
+              adt={hunt.adt}
+              weather={settings.showWeather ? weatherRecord(hunt.date, routeMapEntries.map((e) => e.destination)) : undefined}
+              flights={routeFlights}
+              onViewFlights={() => setResultView("list")}
+              onFlightAlert={(f, fc, fp) => openFlightAlert(f, hunt.date, fc, fp)}
+            />
+          ) : (
+            routeFlights.length > 0 && (
+              <div className="flight-card-list">
+                {routeFlights.map((f, i) => (
+                  <FlightCard
+                    key={i}
+                    flight={f}
+                    date={hunt.date}
+                    adt={hunt.adt}
+                    tag={
+                      f.goWild != null &&
+                      f.goWild ===
+                        Math.min(
+                          ...routeFlights.map((x) => x.goWild ?? Infinity),
+                        )
+                        ? "Cheapest GoWild"
+                        : undefined
+                    }
+                    onAlert={(fc, fp) => openFlightAlert(f, hunt.date, fc, fp)}
+                  />
+                ))}
+              </div>
+            )
           )}
+          {/* Window-hunt extra dates: same route, neighbouring days. */}
+          {huntExtra.map((g) => {
+            const flights = sortFlights((g.route?.flights ?? []).filter(flightPasses));
+            return (
+              <div key={g.date} className="hunt-group">
+                <div className="hunt-group-head">
+                  <span className="rh-count">{flights.length}</span> flights · {longDate(g.date)}
+                </div>
+                {g.route == null ? (
+                  <div className="note">Loading {prettyDate(g.date)}…</div>
+                ) : flights.length === 0 ? (
+                  <div className="note">No flights fit the filters on {prettyDate(g.date)}.</div>
+                ) : (
+                  <div className="flight-card-list">
+                    {flights.map((f, i) => (
+                      <FlightCard
+                        key={i}
+                        flight={f}
+                        date={g.date}
+                        adt={hunt.adt}
+                        onAlert={(fc, fp) => openFlightAlert(f, g.date, fc, fp)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </>
       )}
 
       <NotifyPanel push={push} />
 
-      {/* ---------- DayTripper mode ---------- */}
+      {/* ---------- DayTripper mode (M6 discovery) ---------- */}
       {viewMode === "daytripper" && (
-        <>
-          {!destination && (
-            <div className="filtered-empty">
-              <span className="big">Pick a destination first</span>
-              DayTripper pairs a morning out with a same-day back. Choose
-              where you&apos;re headed and we&apos;ll build the day plans.
-              <div>
-                <button type="button" className="alert-btn retry-btn" onClick={() => setPicker("dest")}>
-                  Choose a destination
-                </button>
-              </div>
-            </div>
-          )}
-          {destination && dayTripError && <div className="err">{dayTripError}</div>}
-          {destination && dayTripLoading && !dayTrip && (
-            <div className="note">Pairing up your day trip…</div>
-          )}
-          {destination && dayTrip && (
-            <>
-              <div className="results-head" style={{ marginTop: 18 }}>
-                <div className="rh-main">
-                  <p>
-                    <strong>DayTripper</strong> · {origin} ⇄ {destination}
-                  </p>
-                  <span className="rh-sub">
-                    {prettyDate(date)} · {dayCombos.length} same-day pairing
-                    {dayCombos.length === 1 ? "" : "s"} · out {sourceShort(dayTrip.out.source)} · back{" "}
-                    {sourceShort(dayTrip.back.source)}
-                  </span>
-                </div>
-              </div>
-              {dayCombos.length > 0 ? (
-                <div className="flight-card-list">
-                  {dayCombos.map((c) => (
-                    <DayTripCombo
-                      key={`${c.out.flightNumbers}-${c.out.departTime}-${c.back.flightNumbers}-${c.back.departTime}`}
-                      out={c.out}
-                      back={c.back}
-                      groundMinutes={c.ground}
-                      gwTotal={c.gwTotal}
-                      total={c.total}
-                      date={date}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="filtered-empty">
-                  <span className="big">No same-day round trip</span>
-                  No return leaves at least 45 minutes after an outbound
-                  lands that day — or the filters are hiding the pairings.
-                  Try another date or loosen the filters.
-                </div>
-              )}
-            </>
-          )}
-        </>
+        <DayTripResults
+          groups={dtGroups}
+          info={dtInfo}
+          running={dtRunning}
+          progress={dtProgress}
+          error={dtError}
+          hasOrigin={origins.length > 0}
+          onRetry={() => runDayTripHunt()}
+        />
       )}
 
       {/* ---------- Multi-City mode ---------- */}
@@ -1815,7 +2121,7 @@ export default function Home() {
               <div className="results-head" style={{ marginTop: 18 }}>
                 <div className="rh-main">
                   <p>
-                    <strong>Qualifying flights</strong> · from {origin}
+                    <strong>Qualifying flights</strong> · from {placesLabel(origins)}
                   </p>
                   <span className="rh-sub">
                     Landing at least 45 minutes before tip-off, venue time
@@ -1840,7 +2146,7 @@ export default function Home() {
                 ) : (
                   <div className="filtered-empty">
                     <span className="big">No flights beat tip-off</span>
-                    Nothing from {origin} gets you to the venue before this
+                    Nothing from {placesLabel(origins)} gets you to the venue before this
                     game under the current filters. Try the day before, or
                     loosen the filters.
                   </div>
@@ -1850,56 +2156,22 @@ export default function Home() {
         </>
       )}
 
-      {/* ---------- Watches (the core) ---------- */}
-      <section>
-        <div className="results-head" style={{ marginTop: 18 }}>
-          <div className="rh-main">
-            <p>
-              Your <strong>traps</strong>
-            </p>
-            <span className="rh-sub">
-              {watches.length > 0
-                ? `${activeWatchCount} active · swept every few minutes`
-                : "Set one and close the app"}
-            </span>
-          </div>
-          <button type="button" className="btn-cta" onClick={openNewWatch}>
-            + Set a trap
-          </button>
-        </div>
-        {watchesLoaded && watches.length > 0 && push.state !== "subscribed" && push.state !== "checking" && (
-          <div className="watch-warn">
-            Alerts aren&apos;t on for this phone yet — your watches can&apos;t buzz you.
-          </div>
-        )}
-        {!watchesLoaded && <div className="note">Loading your traps…</div>}
-        {watchesLoaded && watches.length === 0 && (
-          <div className="alerts-body" style={{ marginTop: 2 }}>
-            Set the trap, then close the app. We sweep every few minutes and
-            buzz your phone the second a GoWild seat opens. Tap{" "}
-            <b>+ Set a trap</b>, or search a route above and tap the bell on
-            any flight card.
-          </div>
-        )}
-        {watches.length > 0 && (
-          <div className="flight-card-list">
-            {watches.map((w) => (
-              <WatchCard
-                key={w.id}
-                watch={w}
-                status={watchStatus[w.id]}
-                onOpen={() => openWatchRoute(w)}
-                onDelete={() => void deleteWatchById(w.id)}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
       <div className="foot-note">
         Seats drop the day before departure. Prices include taxes, exactly
         as Frontier shows them. See it? Book it — on Frontier.
       </div>
+        </>
+      )}
+
+      {/* App-shell views (M8) */}
+      {appView === "alerts" && (
+        <AlertsView watches={watches} watchStatus={watchStatus} watchesLoaded={watchesLoaded} activeWatchCount={activeWatchCount} push={push} onSetTrap={openNewWatch}
+          onOpenWatch={(w) => { setAppView("search"); openWatchRoute(w); }} onDeleteWatch={(id) => void deleteWatchById(id)} onRunHunt={() => setAppView("search")} />
+      )}
+      {appView === "history" && <HistoryView entries={historyEntries} onReplay={replayHistory} />}
+      {appView === "profile" && (
+        <ProfileView huntsToday={huntsToday} activeWatchCount={activeWatchCount} settings={settings} onUpdateSettings={updateSettings} onHomeAirport={changeHomeAirport} push={push} />
+      )}
 
       {/* ---------- Sheets ---------- */}
       {filtersOpen && (
@@ -2004,7 +2276,7 @@ export default function Home() {
         </div>
       )}
 
-      {picker && (
+      {picker && !["origin", "dest"].includes(picker) && (
         <AirportPicker
           title={
             picker === "origin" || picker === "nw-origin" || picker === "mc-origin"
@@ -2042,11 +2314,25 @@ export default function Home() {
           onCancel={() => setAlertDraft(null)}
           onDateTap={() => {
             // UX P1-3: jump back to the route view to pick a different day.
-            setOrigin(alertDraft.origin);
-            setDestination(alertDraft.destination);
+            setOrigins([alertDraft.origin]);
+            setDestinations([alertDraft.destination]);
             setDate(alertDraft.date);
             setAlertDraft(null);
           }}
+        />
+      )}
+
+      {flightAlert && (
+        <AlertDialog
+          flight={flightAlert.flight}
+          date={flightAlert.date}
+          fareClass={flightAlert.fareClass}
+          farePrice={flightAlert.farePrice}
+          defaultTravelers={hunt?.adt ?? pax}
+          saving={flightAlertSaving}
+          error={flightAlertError}
+          onClose={() => setFlightAlert(null)}
+          onCreate={(d) => void createFlightAlert(d)}
         />
       )}
 

@@ -33,6 +33,18 @@ type Sub = PushSubscription;
 
 const memory = new Map<string, Sub>();
 
+/**
+ * Blob budget: last listSubscriptions() result held in memory. Notify
+ * runs list it (a list() + one GET per subscription) on every send, but
+ * subscriptions change rarely, so a snapshot younger than this is
+ * served from memory instead. Saves/deletes through this instance
+ * update the snapshot in place; a change through another instance
+ * appears at most this long late (it can only delay a send, never
+ * fabricate one).
+ */
+const LIST_SNAPSHOT_TTL_MS = 60 * 1000;
+let listSnapshot: { at: number; subs: Sub[] } | null = null;
+
 function idFor(endpoint: string): string {
   return createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
 }
@@ -42,6 +54,12 @@ function blobEnabled(): boolean {
 }
 
 export async function saveSubscription(sub: Sub): Promise<{ store: string }> {
+  // Hold it in memory either way, so the snapshot below already has
+  // this instance's own saves without a Blob re-read.
+  memory.set(sub.endpoint, sub);
+  if (listSnapshot && !listSnapshot.subs.some((s) => s.endpoint === sub.endpoint)) {
+    listSnapshot.subs.push(sub);
+  }
   if (blobEnabled()) {
     const { put } = await import("@vercel/blob");
     await put(`subs/${idFor(sub.endpoint)}.json`, JSON.stringify(sub), {
@@ -53,11 +71,13 @@ export async function saveSubscription(sub: Sub): Promise<{ store: string }> {
     });
     return { store: "vercel-blob" };
   }
-  memory.set(sub.endpoint, sub);
   return { store: "memory (non-durable fallback — connect a Vercel Blob store)" };
 }
 
 export async function listSubscriptions(): Promise<Sub[]> {
+  if (listSnapshot && Date.now() - listSnapshot.at < LIST_SNAPSHOT_TTL_MS) {
+    return [...listSnapshot.subs];
+  }
   const subs: Sub[] = [];
   if (blobEnabled()) {
     try {
@@ -92,26 +112,30 @@ export async function listSubscriptions(): Promise<Sub[]> {
   for (const s of memory.values()) subs.push(s);
   // de-dupe by endpoint
   const seen = new Set<string>();
-  return subs.filter((s) => {
+  const out = subs.filter((s) => {
     if (!s?.endpoint || seen.has(s.endpoint)) return false;
     seen.add(s.endpoint);
     return true;
   });
+  listSnapshot = { at: Date.now(), subs: out };
+  return [...out];
 }
 
 export async function deleteSubscription(endpoint: string): Promise<void> {
   memory.delete(endpoint);
+  if (listSnapshot) {
+    listSnapshot.subs = listSnapshot.subs.filter((s) => s.endpoint !== endpoint);
+  }
   if (blobEnabled()) {
     try {
-      const { del, list } = await import("@vercel/blob");
-      const { blobs } = await list({
-        prefix: `subs/${idFor(endpoint)}`,
+      // Blob budget: the key is exact (`subs/<id>.json`) — head() it
+      // for the URL instead of the old list() prefix scan.
+      const { del, head } = await import("@vercel/blob");
+      const meta = await head(`subs/${idFor(endpoint)}.json`, {
         abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
-      });
-      if (blobs.length)
-        await del(blobs.map((b) => b.url), {
-          abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
-        });
+      }).catch(() => null);
+      if (meta)
+        await del(meta.url, { abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS) });
     } catch {
       /* best effort */
     }

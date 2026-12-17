@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
   const month = req.nextUrl.searchParams.get("month") ?? "";
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const adtRaw = Number(req.nextUrl.searchParams.get("adt") ?? "1");
-  const adt = Number.isFinite(adtRaw) ? Math.min(6, Math.max(1, Math.trunc(adtRaw))) : 1;
+  const adt = Number.isFinite(adtRaw) ? Math.min(9, Math.max(1, Math.trunc(adtRaw))) : 1;
   if (!CODE.test(origin) || !CODE.test(destination) || !MONTH.test(month)) {
     return NextResponse.json(
       { error: "Expected ?origin=XXX&destination=YYY&month=YYYY-MM" },

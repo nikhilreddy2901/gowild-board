@@ -102,12 +102,12 @@ function blobEnabled(): boolean {
 async function readState(): Promise<WarmState> {
   if (!blobEnabled()) return { cursor: 0 };
   try {
-    const { list } = await import("@vercel/blob");
-    const { blobs } = await list({
-      prefix: "warmstate/",
+    // Blob budget: head() the exact state key — the old list() over the
+    // warmstate/ prefix cost the same class of op for one known file.
+    const { head } = await import("@vercel/blob");
+    const b = await head(STATE_KEY, {
       abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
-    });
-    const b = blobs.find((x) => x.pathname === STATE_KEY);
+    }).catch(() => null);
     if (!b) return { cursor: 0 };
     const res = await fetch(b.url, {
       cache: "no-store",
